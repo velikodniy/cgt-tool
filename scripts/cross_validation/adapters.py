@@ -6,6 +6,7 @@ import re
 import shutil
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from pathlib import Path
@@ -126,6 +127,8 @@ _LEG_MONEY_REASON = (
     "comparable oracle precision."
 )
 _PENNY = Decimal("0.01")
+_MAX_SHARE_COEFFICIENT = (1 << 96) - 1
+_MATCH_ORDER = ("SameDay", "BedAndBreakfast", "Section104")
 _TOOL_IDENTITY = OracleIdentity("cgt-tool", "local")
 
 
@@ -220,6 +223,46 @@ def _sum(values: Sequence[Decimal]) -> Decimal:
             + 2,
         )
         return sum(values, Decimal(0))
+
+
+def _public_share(value: Decimal) -> Decimal:
+    """Project a Swift share quantity onto the public Rust decimal domain."""
+    if value.copy_abs() > _MAX_SHARE_COEFFICIENT:
+        raise ValidationError(
+            f"Swift share quantity exceeds public decimal range: {value}"
+        )
+    with localcontext() as context:
+        context.prec = 58  # At most 29 integral digits and 28 fractional digits.
+        for scale in range(28, -1, -1):
+            rounded = value.quantize(Decimal((0, (1,), -scale)), rounding=ROUND_HALF_UP)
+            if rounded.copy_abs().scaleb(scale) <= _MAX_SHARE_COEFFICIENT:
+                if value and not rounded:
+                    raise ValidationError(
+                        f"Swift share quantity rounds to zero: {value}"
+                    )
+                return rounded
+    raise ValidationError(f"Cannot convert Swift share quantity: {value}")
+
+
+def _swift_matches(matches: tuple[Match, ...]) -> tuple[Match, ...]:
+    if all(_public_share(match.quantity) == match.quantity for match in matches):
+        return matches
+    # Use differences between rounded cumulative endpoints in matching order.
+    # Do not use the reported sale quantity as an endpoint: it is a separate check.
+    raw_total = previous = Decimal(0)
+    projected = []
+    for match in sorted(
+        matches,
+        key=lambda match: (_MATCH_ORDER.index(match.rule), match.acquisition_date),
+    ):
+        raw_total = _sum((raw_total, match.quantity))
+        endpoint = _public_share(raw_total)
+        quantity = _sum((endpoint, previous.copy_negate()))
+        if (match.quantity and not quantity) or _public_share(quantity) != quantity:
+            raise ValidationError(f"Cannot represent Swift match quantity: {match.key}")
+        projected.append(replace(match, quantity=quantity))
+        previous = endpoint
+    return tuple(projected)
 
 
 def _pennies(value: Decimal) -> Decimal:
@@ -450,7 +493,11 @@ def _capabilities(value: object) -> Capabilities:
 
 
 def decode_oracle_report(
-    value: object, expected: OracleIdentity, input_sha256: str = ""
+    value: object,
+    expected: OracleIdentity,
+    input_sha256: str = "",
+    *,
+    transactions: Sequence[Transaction] = (),
 ) -> NormalizedReport:
     """Require pinned identity and the complete structured adapter wire schema."""
     report = _object(value, "oracle report")
@@ -494,6 +541,11 @@ def decode_oracle_report(
             raise ValidationError(
                 f"{group}: unavailable field group contains numeric data"
             )
+    reorganized = (
+        {tx.ticker for tx in transactions if isinstance(tx, Reorganization)}
+        if actual.name == "cgtcalc"
+        else set()
+    )
     disposals: dict[str, Disposal] = {}
     for index, item in enumerate(_array(report["disposals"], "disposals")):
         disposal = _disposal(item, f"disposals[{index}]")
@@ -501,6 +553,8 @@ def decode_oracle_report(
             raise ValidationError(
                 "matches: unavailable field group contains numeric data"
             )
+        if disposal.ticker in reorganized:
+            disposal = replace(disposal, matches=_swift_matches(disposal.matches))
         _insert_disposal(disposals, disposal)
     income: dict[str, Mapping[str, Decimal | int]] = {}
     for index, item in enumerate(_array(report["income"], "income")):
@@ -519,13 +573,23 @@ def decode_oracle_report(
         if "disposals" in capabilities.compared
         else {period: dict(totals) for period, totals in income.items()}
     )
+    holdings = _holdings(report["holdings"])
+    if reorganized:
+        holdings = MappingProxyType(
+            {
+                ticker: replace(holding, quantity=_public_share(holding.quantity))
+                if ticker in reorganized
+                else holding
+                for ticker, holding in holdings.items()
+            }
+        )
     return NormalizedReport(
         actual,
         MappingProxyType(
             {period: MappingProxyType(totals) for period, totals in years.items()}
         ),
         MappingProxyType(disposals),
-        _holdings(report["holdings"]),
+        holdings,
         capabilities,
         input_sha256=input_sha256,
     )

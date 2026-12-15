@@ -11,13 +11,20 @@ from typing import cast
 
 from cross_validation.adapters import (
     FIELD_GROUPS,
+    SWIFT_REVISION,
     OracleRejected,
     decode_json,
     decode_oracle_report,
     decode_tool_report,
     derived_years,
 )
-from cross_validation.models import Disposal, OracleIdentity, ValidationError
+from cross_validation.comparison import compare_reports
+from cross_validation.models import (
+    Disposal,
+    OracleIdentity,
+    Reorganization,
+    ValidationError,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 IDENTITY = OracleIdentity("cgt-calc", "2.0.0")
@@ -440,6 +447,115 @@ class SharedReportSchemaTests(unittest.TestCase):
 
 
 class OracleReportTests(unittest.TestCase):
+    def test_swift_split_projects_exact_quantities_without_hiding_attribution(
+        self,
+    ) -> None:
+        swift = OracleIdentity("cgtcalc", SWIFT_REVISION)
+        split = Reorganization(date(2024, 2, 2), "ABC", 2, "SPLIT", Decimal(3))
+        tool = decode_tool_report(
+            decode_json((ROOT / "tests/json/SplitThirds.json").read_text())
+        )
+        # The pinned bridge's actual SplitThirds report.
+        wire = oracle_wire()
+        wire.update(
+            oracle={"name": swift.name, "version": swift.version},
+            income=[],
+            capabilities={
+                "compared": ["disposals", "matches", "holdings"],
+                "unavailable": {"income": "not reported by CGTCalcCore"},
+            },
+            holdings=[
+                {
+                    "ticker": "ABC",
+                    "quantity": "26.0000000000000000000000000000000100001",
+                    "total_cost": "86.6666666666666666666666666666667",
+                }
+            ],
+        )
+        sale = oracle_disposal(wire)
+        sale.update(
+            ticker="ABC",
+            date="2024-02-01",
+            period="2023/24",
+            quantity="2",
+            gross_proceeds="24",
+            proceeds="24",
+            allowable_cost="21.3333333333333333333333333333333333334",
+            gain_or_loss="2.6666666666666666666666666666666666666",
+            matches=[
+                {
+                    "rule": "BedAndBreakfast",
+                    "quantity": "0.66666666666666666666666666666666666665",
+                    "acquisition_date": "2024-02-20",
+                },
+                {
+                    "rule": "Section104",
+                    "quantity": "1.33333333333333333333333333333333333334",
+                },
+            ],
+        )
+
+        def differences() -> list[str]:
+            oracle = decode_oracle_report(wire, swift, transactions=[split])
+            return [
+                item.field
+                for item in compare_reports(tool, oracle)
+                if item.kind == "difference"
+            ]
+
+        self.assertEqual(differences(), [])
+        array_value(sale["matches"]).reverse()
+        self.assertEqual(differences(), [])
+        acquisition = object_value(array_value(sale["matches"])[1])
+        acquisition["acquisition_date"] = "2024-02-21"
+        self.assertEqual(len(differences()), 2)
+        acquisition["acquisition_date"] = "2024-02-20"
+        acquisition["quantity"] = "0.6666666666666666666666666668"
+        pool = object_value(array_value(sale["matches"])[0])
+        pool["quantity"] = "1.3333333333333333333333333332"
+        self.assertEqual(len(differences()), 2)
+        acquisition["quantity"] = "0.000000000000000000000000000001"
+        with self.assertRaisesRegex(ValidationError, "rounds to zero"):
+            differences()
+
+    def test_swift_split_retains_exact_quantities_and_uses_96_bit_coefficient(
+        self,
+    ) -> None:
+        swift = OracleIdentity("cgtcalc", SWIFT_REVISION)
+        split = Reorganization(date(2024, 2, 2), "ABC", 0, "SPLIT", Decimal(3))
+        wire = oracle_wire()
+        wire["oracle"] = {"name": swift.name, "version": swift.version}
+        wire["holdings"] = [
+            {
+                "ticker": "ABC",
+                "quantity": "8.1000000000000000000000000005",
+                "total_cost": "0",
+            },
+            {
+                "ticker": "XYZ",
+                "quantity": "8.1000000000000000000000000005",
+                "total_cost": "0",
+            },
+        ]
+        report = decode_oracle_report(wire, swift, transactions=[split])
+        self.assertEqual(
+            report.holdings["ABC"].quantity, Decimal("8.100000000000000000000000001")
+        )
+        self.assertEqual(
+            report.holdings["XYZ"].quantity, Decimal("8.1000000000000000000000000005")
+        )
+        wire["holdings"] = [
+            {
+                "ticker": "ABC",
+                "quantity": "1.0000000000000000000000000001",
+                "total_cost": "0",
+            }
+        ]
+        report = decode_oracle_report(wire, swift, transactions=[split])
+        self.assertEqual(
+            report.holdings["ABC"].quantity, Decimal("1.0000000000000000000000000001")
+        )
+
     def test_raw_precision_identity_and_income_are_retained(self) -> None:
         wire = oracle_wire()
         oracle_disposal(wire)["allowable_cost"] = "40.40499999999999999999999999999"

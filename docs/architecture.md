@@ -119,7 +119,11 @@ comparison policy, generation, and reporting. The harness itself uses only the
 Python standard library; oracle and quality-tool dependencies are locked separately.
 
 Money is compared exactly after whole-disposal penny rounding, with no error
-allowance. Quantities are exact. Subpenny holding-cost differences remain visible as
+allowance. Quantities are compared exactly. For assets with a split or consolidation,
+the Swift adapter first converts its share quantities to the public Rust decimal
+representation. It rounds cumulative match quantities in matching order, then
+subtracts consecutive endpoints without merging rules or acquisition dates.
+Subpenny holding-cost differences remain visible as
 `precision_only`; individual displayed-leg money is not an independent oracle field.
 Exemptions and taxable gain are checked internally; external allowance and
 carried-loss policies are explicitly listed as unavailable `tax_policy` comparisons.

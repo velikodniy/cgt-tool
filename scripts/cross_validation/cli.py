@@ -550,6 +550,7 @@ def validate_case(
                     decode_json(output.require_success()),
                     _identity(name),
                     case.input_sha256,
+                    transactions=transactions,
                 )
                 case.reports[name] = oracle
                 case.capabilities[name] = oracle.capabilities
