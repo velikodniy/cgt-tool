@@ -15,11 +15,6 @@ async function initWasm() {
     showLoading(true);
     await init();
 
-    window.wasmCalculateTax = calculate_tax;
-    window.wasmCalculateDisplay = calculate_display;
-    window.wasmParseTransactions = parse_transactions;
-    window.wasmValidateDSL = validate_dsl;
-
     state.wasmReady = true;
     showToast("WASM module loaded successfully!", "success");
   } catch (error) {
@@ -330,187 +325,114 @@ const ReportBuilder = {
   },
 };
 
-function generateReport() {
+function selectedYear() {
+  if (!document.getElementById("yearCheckbox").checked) return null;
+
+  const value = document.getElementById("taxYear").value;
+  const year = Number(value);
+  if (!/^[0-9]{4}$/.test(value) || year < 1900 || year > 2100) {
+    return undefined;
+  }
+  return year;
+}
+
+function showText(output, text) {
+  output.classList.remove("html-mode");
+  output.textContent = text;
+}
+
+function showJson(output, data) {
+  showText(output, JSON.stringify(data, null, 2));
+}
+
+function showReport(output, data) {
+  const parts = [
+    ReportBuilder.header(),
+    data.tax_years?.length > 1 ? ReportBuilder.summaryTable(data.tax_years) : "",
+    ...(data.tax_years?.map((ty) => ReportBuilder.taxYear(ty)) || []),
+    ReportBuilder.notes(data.notes),
+    ReportBuilder.holdings(data.holdings),
+  ];
+  output.innerHTML = parts.filter(Boolean).join("");
+  output.classList.add("html-mode");
+}
+
+function showValidation(output, data) {
+  showJson(output, data);
+  if (!data.is_valid) {
+    showToast(`Validation failed with ${data.errors.length} error(s)`, "error");
+  } else if (data.warnings.length > 0) {
+    showToast(`Valid with ${data.warnings.length} warning(s)`, "info");
+  } else {
+    showToast("Validation passed!", "success");
+  }
+}
+
+function runAction({ run, usesYear, render = showJson, success, failure }) {
   if (!state.wasmReady) {
     showToast("WASM module not ready yet", "error");
     return;
   }
-
   if (state.isProcessing) {
     showToast("Already processing a request", "info");
     return;
   }
 
-  const input = document.getElementById("input").value.trim();
-  const taxYear = document.getElementById("taxYear").value;
-  const yearCheckbox = document.getElementById("yearCheckbox");
-  const output = document.getElementById("output");
-
-  if (!input) {
+  const input = document.getElementById("input").value;
+  if (!input.trim()) {
     showToast("Please enter transaction DSL", "error");
     return;
   }
 
+  const year = usesYear ? selectedYear() : undefined;
+  if (usesYear && year === undefined) {
+    showToast("Enter a whole tax year from 1900 to 2100, or uncheck Specific year.", "error");
+    return;
+  }
+
+  const output = document.getElementById("output");
   try {
     state.isProcessing = true;
     showLoading(true);
-
-    const parsedYear = parseInt(taxYear, 10);
-    const year = yearCheckbox.checked && Number.isInteger(parsedYear) ? parsedYear : null;
-    const result = window.wasmCalculateDisplay(input, year);
-    const data = JSON.parse(result);
-
-    const parts = [
-      ReportBuilder.header(),
-      data.tax_years?.length > 1 ? ReportBuilder.summaryTable(data.tax_years) : "",
-      ...(data.tax_years?.map((ty) => ReportBuilder.taxYear(ty)) || []),
-      ReportBuilder.notes(data.notes),
-      ReportBuilder.holdings(data.holdings),
-    ];
-
-    output.innerHTML = parts.filter(Boolean).join("");
-    output.classList.add("html-mode");
-    showToast("Report generated successfully!", "success");
+    const result = usesYear ? run(input, year) : run(input);
+    render(output, JSON.parse(result));
+    if (success) showToast(success, "success");
   } catch (error) {
-    output.classList.remove("html-mode");
-    output.textContent = `Error: ${error.message || error}`;
-    showToast(`Failed to generate report: ${error.message || error}`, "error");
-    console.error("Report generation error:", error);
+    const message = error?.message || error;
+    showText(output, `Error: ${message}`);
+    showToast(`${failure}: ${message}`, "error");
+    console.error(failure, error);
   } finally {
     state.isProcessing = false;
     showLoading(false);
   }
 }
 
-function calculateTax() {
-  if (!state.wasmReady) {
-    showToast("WASM module not ready yet", "error");
-    return;
-  }
-
-  if (state.isProcessing) {
-    showToast("Already processing a request", "info");
-    return;
-  }
-
-  const input = document.getElementById("input").value.trim();
-  const taxYear = document.getElementById("taxYear").value;
-  const yearCheckbox = document.getElementById("yearCheckbox");
-  const output = document.getElementById("output");
-
-  if (!input) {
-    showToast("Please enter transaction DSL", "error");
-    return;
-  }
-
-  try {
-    state.isProcessing = true;
-    showLoading(true);
-
-    const parsedYear = parseInt(taxYear, 10);
-    const year = yearCheckbox.checked && Number.isInteger(parsedYear) ? parsedYear : null;
-    const result = window.wasmCalculateTax(input, year);
-    const parsed = JSON.parse(result);
-    output.classList.remove("html-mode");
-    output.textContent = JSON.stringify(parsed, null, 2);
-    showToast("Tax calculated successfully!", "success");
-  } catch (error) {
-    output.classList.remove("html-mode");
-    output.textContent = `Error: ${error.message || error}`;
-    showToast(`Failed to calculate tax: ${error.message || error}`, "error");
-    console.error("Tax calculation error:", error);
-  } finally {
-    state.isProcessing = false;
-    showLoading(false);
-  }
-}
-
-function parseTransactions() {
-  if (!state.wasmReady) {
-    showToast("WASM module not ready yet", "error");
-    return;
-  }
-
-  if (state.isProcessing) {
-    showToast("Already processing a request", "info");
-    return;
-  }
-
-  const input = document.getElementById("input").value.trim();
-  const output = document.getElementById("output");
-
-  if (!input) {
-    showToast("Please enter transaction DSL", "error");
-    return;
-  }
-
-  try {
-    state.isProcessing = true;
-    showLoading(true);
-
-    const result = window.wasmParseTransactions(input);
-    const parsed = JSON.parse(result);
-    output.classList.remove("html-mode");
-    output.textContent = JSON.stringify(parsed, null, 2);
-    showToast("Transactions parsed successfully!", "success");
-  } catch (error) {
-    output.classList.remove("html-mode");
-    output.textContent = `Error: ${error.message || error}`;
-    showToast(`Failed to parse: ${error.message || error}`, "error");
-    console.error("Parse error:", error);
-  } finally {
-    state.isProcessing = false;
-    showLoading(false);
-  }
-}
-
-function validateDSL() {
-  if (!state.wasmReady) {
-    showToast("WASM module not ready yet", "error");
-    return;
-  }
-
-  if (state.isProcessing) {
-    showToast("Already processing a request", "info");
-    return;
-  }
-
-  const input = document.getElementById("input").value.trim();
-  const output = document.getElementById("output");
-
-  if (!input) {
-    showToast("Please enter transaction DSL", "error");
-    return;
-  }
-
-  try {
-    state.isProcessing = true;
-    showLoading(true);
-
-    const result = window.wasmValidateDSL(input);
-    const parsed = JSON.parse(result);
-    output.classList.remove("html-mode");
-    output.textContent = JSON.stringify(parsed, null, 2);
-
-    if (parsed.is_valid) {
-      if (parsed.warnings && parsed.warnings.length > 0) {
-        showToast(`Valid with ${parsed.warnings.length} warning(s)`, "info");
-      } else {
-        showToast("Validation passed!", "success");
-      }
-    } else {
-      showToast(`Validation failed with ${parsed.errors.length} error(s)`, "error");
-    }
-  } catch (error) {
-    output.classList.remove("html-mode");
-    output.textContent = `Error: ${error.message || error}`;
-    showToast(`Failed to validate: ${error.message || error}`, "error");
-    console.error("Validation error:", error);
-  } finally {
-    state.isProcessing = false;
-    showLoading(false);
-  }
-}
+const actions = {
+  btnReport: {
+    run: calculate_display,
+    usesYear: true,
+    render: showReport,
+    success: "Report generated successfully!",
+    failure: "Failed to generate report",
+  },
+  btnCalculate: {
+    run: calculate_tax,
+    usesYear: true,
+    success: "Tax calculated successfully!",
+    failure: "Failed to calculate tax",
+  },
+  btnParse: {
+    run: parse_transactions,
+    success: "Transactions parsed successfully!",
+    failure: "Failed to parse",
+  },
+  btnValidate: {
+    run: validate_dsl,
+    render: showValidation,
+    failure: "Failed to validate",
+  },
+};
 
 function loadExample(event) {
   event.preventDefault();
@@ -572,10 +494,9 @@ function loadExample(event) {
 
 document.getElementById("helpToggle").addEventListener("click", toggleHelp);
 document.getElementById("yearCheckbox").addEventListener("change", toggleYearInput);
-document.getElementById("btnReport").addEventListener("click", generateReport);
-document.getElementById("btnCalculate").addEventListener("click", calculateTax);
-document.getElementById("btnParse").addEventListener("click", parseTransactions);
-document.getElementById("btnValidate").addEventListener("click", validateDSL);
+for (const [id, action] of Object.entries(actions)) {
+  document.getElementById(id).addEventListener("click", () => runAction(action));
+}
 document.getElementById("exampleLink").addEventListener("click", loadExample);
 
 initWasm();

@@ -9,10 +9,16 @@ const wasm = process.env.CGT_WASM_TEST_PKG
   : null;
 
 function element(acceptHtml = false) {
+  const listeners = new Map();
   return {
     children: [],
     classList: { add() {}, remove() {} },
-    addEventListener() {},
+    addEventListener(type, listen) {
+      listeners.set(type, listen);
+    },
+    click() {
+      return listeners.get("click")({ preventDefault() {} });
+    },
     setAttribute() {},
     append(...children) {
       this.children.push(...children);
@@ -53,8 +59,7 @@ async function loadApp(bindings = {}) {
     validate_dsl() {},
     ...bindings,
   });
-  vm.runInContext(source.replace(/^import .*;$/gm, ""), context);
-  await Promise.resolve();
+  await vm.runInContext(source.replace(/^import .*;$/gm, ""), context);
   document.getElementById("toastContainer").children.length = 0;
   return { context, document };
 }
@@ -125,11 +130,71 @@ test("holding cards render prepared averages while calculation costs stay exact"
   assert.ok(!html.includes("£100.00"));
 });
 
+test("all actions pass the original DSL, including leading blank lines", async () => {
+  const calls = [];
+  const run = (id, result) => (...args) => {
+    calls.push([id, ...args]);
+    return JSON.stringify(result);
+  };
+  const { document } = await loadApp({
+    calculate_display: run("btnReport", {}),
+    calculate_tax: run("btnCalculate", {}),
+    parse_transactions: run("btnParse", []),
+    validate_dsl: run("btnValidate", { is_valid: true, warnings: [] }),
+  });
+  const input = "\n\n  2024-06-01 BUY AAPL 1 @ 10\n  ";
+  document.getElementById("input").value = input;
+  document.getElementById("taxYear").value = "2024";
+  document.getElementById("yearCheckbox").checked = true;
+  for (const id of ["btnReport", "btnCalculate", "btnParse", "btnValidate"]) {
+    document.getElementById(id).click();
+  }
+  assert.deepEqual(calls, [
+    ["btnReport", input, 2024],
+    ["btnCalculate", input, 2024],
+    ["btnParse", input],
+    ["btnValidate", input],
+  ]);
+});
+
+for (const [id, binding] of [["btnReport", "calculate_display"], ["btnCalculate", "calculate_tax"]]) {
+  test(`${id} requires a complete, in-range year only when checked`, async () => {
+    const calls = [];
+    const { document } = await loadApp({
+      [binding]: (_input, year) => {
+        calls.push(year);
+        return "{}";
+      },
+    });
+    document.getElementById("input").value = "2024-06-01 BUY AAPL 1 @ 10";
+    const checkbox = document.getElementById("yearCheckbox");
+    const year = document.getElementById("taxYear");
+    const button = document.getElementById(id);
+    const toasts = document.getElementById("toastContainer").children;
+    checkbox.checked = true;
+
+    for (const invalid of ["", "2024.5", "2024junk", "2e3", "1899", "2101"]) {
+      year.value = invalid;
+      button.click();
+      assert.deepEqual(calls, [], `year ${JSON.stringify(invalid)} reached WASM`);
+      assert.match(toasts.at(-1).children[1].textContent, /whole tax year from 1900 to 2100/);
+    }
+
+    for (const valid of ["1900", "2100"]) {
+      year.value = valid;
+      button.click();
+    }
+    checkbox.checked = false;
+    year.value = "2024.5";
+    button.click();
+    assert.deepEqual(calls, [1900, 2100, null]);
+  });
+}
 
 test("report action consumes WASM display data and JSON action retains exact data", {
   skip: wasm ? false : "Set CGT_WASM_TEST_PKG to a wasm-pack Node.js build",
 }, async () => {
-  const { context, document } = await loadApp(wasm);
+  const { document } = await loadApp(wasm);
   const input = await readFile(new URL("../tests/renderers/holding_precision.cgt", import.meta.url), "utf8") + `
 2024-01-01 BUY UNIT 100 @ 1.001
 2024-06-01 SELL UNIT 100 @ 1.005
@@ -138,7 +203,7 @@ test("report action consumes WASM display data and JSON action retains exact dat
   document.getElementById("input").value = input;
   document.getElementById("taxYear").value = "2024";
   document.getElementById("yearCheckbox").checked = true;
-  context.generateReport();
+  document.getElementById("btnReport").click();
   const html = document.getElementById("output").innerHTML;
   assert.ok(html.includes("£100.01"), html);
   assert.ok(html.includes("£100.50"), html);
@@ -147,7 +212,7 @@ test("report action consumes WASM display data and JSON action retains exact dat
   for (const note of display.notes) assert.ok(html.includes(note.text), note.text);
   assert.equal(display.tax_years[0].disposals[0].sale_unit_price, "£1.005");
   assert.ok(!html.includes("SA108 Box"));
-  context.calculateTax();
+  document.getElementById("btnCalculate").click();
   const calculation = JSON.parse(document.getElementById("output").textContent);
   const holding = calculation.holdings.find((row) => row.ticker === "FRACTION");
   assert.equal(holding.total_cost, "10.0005");
