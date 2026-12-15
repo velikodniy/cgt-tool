@@ -6,8 +6,8 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::format::{
-    format_currency_amount, format_date, format_decimal_trimmed, format_gbp, format_gbp_unit_cost,
-    format_price, format_unit_cost,
+    format_currency_amount, format_date, format_decimal_trimmed, format_gbp, format_pence,
+    format_price, format_unit_cost, gbp_unit_cost_text,
 };
 use crate::model::Operation;
 use crate::report::{Disposal, MatchRule, TaxReport, TaxYearSummary};
@@ -76,10 +76,9 @@ pub struct UnitCostText {
 }
 
 impl UnitCostText {
-    fn new(total: Decimal, quantity: Decimal) -> Self {
-        let value = format_unit_cost(total, quantity);
+    fn new(value: &str) -> Self {
         Self {
-            money: format_gbp_unit_cost(total, quantity),
+            money: gbp_unit_cost_text(value),
             compact: format!("£{}", value.trim_end_matches('0').trim_end_matches('.')),
         }
     }
@@ -195,7 +194,7 @@ fn prepare_disposal(disposal: &Disposal) -> Result<DisplayedDisposal, DisplayErr
             quantity: format_decimal_trimmed(leg.quantity),
             allowable_cost: format_gbp(cost),
             gain_or_loss: format_gbp(gain),
-            unit_cost: UnitCostText::new(cost, leg.quantity),
+            unit_cost: UnitCostText::new(&format_pence(leg.unit_cost_pence)),
             acquisition_date: leg.acquisition_date.map(DisplayDate::from),
         });
     })?;
@@ -291,7 +290,7 @@ pub fn prepare(report: &TaxReport) -> Result<ReportDisplay, DisplayError> {
             ticker: holding.ticker.clone(),
             quantity: format_decimal_trimmed(holding.quantity),
             total_cost: format_gbp(holding.total_cost),
-            unit_cost: UnitCostText::new(holding.total_cost, holding.quantity),
+            unit_cost: UnitCostText::new(&format_unit_cost(holding.total_cost, holding.quantity)),
         })
         .collect();
     let mut echo: Vec<_> = report.transactions.iter().flatten().collect();

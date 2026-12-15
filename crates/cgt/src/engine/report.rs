@@ -79,6 +79,7 @@ fn map_disposal(priced: PricedDisposal) -> Disposal {
                 rule: map_rule(leg.rule),
                 quantity: leg.quantity,
                 allowable_cost: leg.allowable_cost,
+                unit_cost_pence: leg.unit_cost_pence,
                 gain_or_loss: leg.gain_or_loss,
                 acquisition_date: leg.acquisition_date,
             })

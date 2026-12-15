@@ -8,7 +8,7 @@ pub mod plain;
 
 use chrono::NaiveDate;
 use num_bigint::BigInt;
-use num_traits::{Signed, Zero};
+use num_traits::Signed;
 use rust_decimal::{Decimal, RoundingStrategy};
 
 use crate::model::TaxPeriod;
@@ -59,20 +59,23 @@ pub fn format_unit_cost(total: Decimal, quantity: Decimal) -> String {
     if (&numerator % &denominator) * 2_u8 >= denominator {
         pennies += 1_u8;
     }
-    let sign = if negative && !pennies.is_zero() {
-        "-"
-    } else {
-        ""
-    };
-    let whole = &pennies / 100_u8;
-    let fraction = (&pennies % 100_u8).to_string();
-    format!("{sign}{whole}.{fraction:0>2}")
+    format_pence(if negative { -pennies } else { pennies })
+}
+
+pub(crate) fn format_pence(pence: impl Signed + std::fmt::Display) -> String {
+    let width = if pence.is_negative() { 4 } else { 3 };
+    let mut value = format!("{pence:0width$}");
+    value.insert(value.len() - 2, '.');
+    value
 }
 
 /// Format the exact per-share ratio as GBP with thousands separators.
 pub fn format_gbp_unit_cost(total: Decimal, quantity: Decimal) -> String {
-    let value = format_unit_cost(total, quantity);
-    let absolute = value.strip_prefix('-').unwrap_or(&value);
+    gbp_unit_cost_text(&format_unit_cost(total, quantity))
+}
+
+pub(crate) fn gbp_unit_cost_text(value: &str) -> String {
+    let absolute = value.strip_prefix('-').unwrap_or(value);
     format_money_string(absolute, value.starts_with('-'), '£')
 }
 

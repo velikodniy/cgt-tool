@@ -17,6 +17,11 @@ pub(crate) fn fits(value: &BigRational) -> bool {
     value.numer().abs() <= value.denom() * Decimal::MAX.mantissa()
 }
 
+/// Round once from an exact sterling amount, with ties away from zero.
+pub(crate) fn pennies(value: &BigRational) -> BigInt {
+    (value * BigInt::from(100)).round().to_integer()
+}
+
 /// Round once at the maximum precision the 96-bit mantissa supports.
 /// Keep the input scale where it conveys the precision of a money amount.
 pub(crate) fn decimal(value: &BigRational, min_scale: u32) -> Result<Decimal, CgtError> {
@@ -71,9 +76,8 @@ impl MoneySum {
         if !fits(wide) {
             return None;
         }
-        let pennies = (&*wide * BigInt::from(100)).round().to_integer();
         let mut scale = 2;
-        let mut n = pennies.to_i128()?;
+        let mut n = pennies(wide).to_i128()?;
         while n.abs() > Decimal::MAX.mantissa() && scale > 0 && n % 10 == 0 {
             n /= 10;
             scale -= 1;

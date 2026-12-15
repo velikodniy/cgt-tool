@@ -48,6 +48,10 @@ pub struct MatchLeg {
     pub quantity: Decimal,
     #[serde(serialize_with = "serialize_money")]
     pub allowable_cost: Decimal,
+    /// Cost per share sold, rounded to pence from the exact allocation.
+    /// Neither reconciled quantity nor reported cost can recover this ratio.
+    #[serde(skip)]
+    pub unit_cost_pence: i128,
     #[serde(serialize_with = "serialize_money")]
     pub gain_or_loss: Decimal,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -113,9 +117,6 @@ impl Disposal {
             let next_gain = checked(gains.add(leg.gain_or_loss), "matched result")?;
             let displayed_cost = difference(next_cost, cost, "displayed match cost")?;
             let displayed_gain = difference(next_gain, gain, "displayed match result")?;
-            if !leg.quantity.is_zero() {
-                checked(displayed_cost.checked_div(leg.quantity), "match unit cost")?;
-            }
             emit(leg, displayed_cost, displayed_gain);
             cost = next_cost;
             gain = next_gain;
@@ -266,6 +267,7 @@ mod tests {
                         rule: MatchRule::SameDay,
                         quantity: dec!(10),
                         allowable_cost: dec!(54.065),
+                        unit_cost_pence: 541,
                         gain_or_loss: dec!(-19.855),
                         acquisition_date: Some(
                             NaiveDate::from_ymd_opt(2023, 9, 1).expect("valid date"),

@@ -31,6 +31,7 @@ fn prepared_disposals_preserve_precision_and_allocate_display_pennies()
     let mut cost = Decimal::ZERO;
     let mut gain = Decimal::ZERO;
     for leg in &disposal.matches {
+        assert_eq!(leg.unit_cost.money, "£0.02");
         cost += money(&leg.allowable_cost)?;
         gain += money(&leg.gain_or_loss)?;
     }
@@ -55,6 +56,61 @@ fn prepared_disposals_preserve_precision_and_allocate_display_pennies()
         .ok_or("missing FEE")?;
     assert_eq!(fee.fees.as_deref(), Some("£0.00"));
     assert_eq!(fee.gross_proceeds, fee.proceeds);
+    Ok(())
+}
+
+#[test]
+fn fractional_sale_uses_unrounded_match_cost_for_the_unit_price()
+-> Result<(), Box<dyn std::error::Error>> {
+    let report = report(
+        "2024-01-01 BUY ABC 1 @ 4\n2024-06-01 SELL ABC 0.001 @ 10\n",
+        None,
+    )?;
+    let display = prepare(&report)?;
+    let leg = &display.data().tax_years[0].disposals[0].matches[0];
+    assert_eq!(leg.allowable_cost, "£0.00");
+    assert_eq!(leg.unit_cost.money, "£4.00");
+    assert_eq!(leg.unit_cost.compact, "£4");
+    assert!(cgt::plain::render(&display).contains("0.001 shares @ £4"));
+    Ok(())
+}
+
+#[test]
+fn equal_split_rebuys_keep_the_same_half_penny_unit_cost() -> Result<(), Box<dyn std::error::Error>>
+{
+    let report = report(
+        "2024-01-01 BUY ABC 1 @ 10\n\
+         2024-02-01 SELL ABC 1 @ 12\n\
+         2024-02-02 SPLIT ABC RATIO 3\n\
+         2024-02-03 BUY ABC 1 @ 0.335\n\
+         2024-02-04 BUY ABC 1 @ 0.335\n\
+         2024-02-05 BUY ABC 1 @ 0.335\n",
+        None,
+    )?;
+    let display = prepare(&report)?;
+    let matches = &display.data().tax_years[0].disposals[0].matches;
+    assert!(
+        matches
+            .iter()
+            .map(|leg| leg.unit_cost.money.as_str())
+            .eq(["£1.01"; 3])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_subdecimal_cost_remainder_still_counts_toward_the_unit_price()
+-> Result<(), Box<dyn std::error::Error>> {
+    let report = report(
+        "2024-01-01 BUY ABC 1 @ 1.005\n\
+         2024-06-01 SELL ABC 0.0000000000000000000000000001 @ 0\n",
+        None,
+    )?;
+    let display = prepare(&report)?;
+    let leg = &display.data().tax_years[0].disposals[0].matches[0];
+    assert_eq!(leg.allowable_cost, "£0.00");
+    assert_eq!(leg.unit_cost.money, "£1.01");
+    assert!(cgt::plain::render(&display).contains("shares @ £1.01"));
     Ok(())
 }
 

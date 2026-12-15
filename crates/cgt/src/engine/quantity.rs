@@ -1,12 +1,12 @@
 //! Exact share quantities across splits and partial matches.
 
 use num_rational::BigRational;
-use num_traits::{Signed, Zero};
+use num_traits::{Signed, ToPrimitive, Zero};
 use rust_decimal::Decimal;
 
 use crate::error::CgtError;
 use crate::money::exact_add;
-use crate::money::precision::{decimal, rational};
+use crate::money::precision::{decimal, fits, pennies, rational};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Quantity(BigRational);
@@ -74,6 +74,18 @@ impl Quantity {
                 operation: "allocation with zero quantity".into(),
             })?;
         Ok(share.0 * amount)
+    }
+
+    /// Price one share in the seller's units, before any decimal reconciliation.
+    pub(super) fn unit_cost_pence(&self, cost: &BigRational) -> Option<i128> {
+        if self.is_zero() {
+            return None;
+        }
+        let unit_cost = cost / &self.0;
+        if !fits(&unit_cost) {
+            return None;
+        }
+        pennies(&unit_cost).to_i128()
     }
 
     /// Convert only at a decimal API boundary, using midpoint-away-from-zero.

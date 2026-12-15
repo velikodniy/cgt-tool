@@ -149,6 +149,8 @@ Partial matches receive exact proportional costs, proceeds, and fees.
 The unallocated cost remains an exact fraction for later disposals and pool adjustments.
 Conversion to decimal match values uses cumulative amounts, so a recurring fraction cannot shift a later half-penny boundary.
 Unit prices are derived for output and do not determine allocation precision.
+Displayed match unit costs divide the exact allocated cost by the exact quantity sold, then round once to pence.
+Reconciling fractional shares or costs for the report cannot change a unit cost.
 
 Each disposal rounds its complete cost and gain once, after summing its precise legs.
 Annual totals sum the rounded disposal totals.

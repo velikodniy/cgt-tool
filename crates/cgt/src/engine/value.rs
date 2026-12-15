@@ -18,7 +18,7 @@ use super::plan::{DisposalPlan, MatchPlan};
 use super::quantity::{MatchQuantities, Quantity};
 use crate::error::CgtError;
 use crate::money::checked;
-use crate::money::precision::{decimal, fits, rational};
+use crate::money::precision::{decimal, fits, pennies, rational};
 
 /// HMRC share matching rule for a priced leg.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +34,7 @@ pub(crate) struct PricedLeg {
     pub(crate) rule: LegRule,
     pub(crate) quantity: Decimal,
     pub(crate) allowable_cost: Decimal,
+    pub(crate) unit_cost_pence: i128,
     #[cfg(test)]
     pub(crate) gross_proceeds: Decimal,
     #[cfg(test)]
@@ -283,7 +284,6 @@ impl RunningAmount {
                 operation: "disposal allocation".into(),
             });
         }
-        let pennies = |value: &BigRational| (value * num_bigint::BigInt::from(100)).round();
         if let Some(residue) = residue {
             let remaining = decimal(&(part + residue), scale)?;
             let next = &self.published + rational(remaining);
@@ -351,13 +351,18 @@ fn price_disposal(
                      bought: &Quantity,
                      sold: &Quantity|
      -> Result<(), CgtError> {
-        let quantity = quantities.next(sold)?;
         let scale = if *bought == balance.quantity {
             balance.scale
         } else {
             0
         };
         let cost = balance.take(bought)?;
+        let unit_cost_pence =
+            sold.unit_cost_pence(&cost)
+                .ok_or_else(|| CgtError::ArithmeticOverflow {
+                    operation: format!("match unit cost of {} on {}", sell.ticker, sell.date),
+                })?;
+        let quantity = quantities.next(sold)?;
         let part = sold.proportion_of(&total, &net)?;
         let gain = &part - &cost;
         let residue = if balance.quantity.is_zero() {
@@ -386,6 +391,7 @@ fn price_disposal(
             acquisition_date,
             quantity,
             allowable_cost,
+            unit_cost_pence,
             gain_or_loss: gains.allocate(&gain, scale.max(sale_scale), None)?,
             #[cfg(test)]
             gross_proceeds: decimal(&sold.proportion_of(&total, &rational(trade.gross))?, 0)?,
