@@ -516,22 +516,27 @@ def check_inputs(
 def semantic_transform_report(
     report: NormalizedReport, inverse_tickers: Mapping[str, str]
 ) -> NormalizedReport:
-    """Undo a bijective ticker renaming without mutating the supplied report."""
+    """Restore original tickers using a disjoint, one-to-one inverse map."""
+    originals = set(inverse_tickers.values())
+    if len(originals) != len(inverse_tickers) or not originals.isdisjoint(
+        inverse_tickers
+    ):
+        raise ValidationError("Ticker renaming must use distinct new identities")
+
+    def restore(ticker: str) -> str:
+        try:
+            return inverse_tickers[ticker]
+        except KeyError as exc:
+            raise ValidationError(
+                f"Unexpected ticker in renamed report: {ticker}"
+            ) from exc
+
     disposals: dict[str, Disposal] = {}
     for value in report.disposals.values():
-        renamed = replace(value, ticker=inverse_tickers.get(value.ticker, value.ticker))
-        if renamed.key in disposals:
-            raise ValidationError("Ticker renaming merges disposal identities")
+        renamed = replace(value, ticker=restore(value.ticker))
         disposals[renamed.key] = renamed
     holdings: dict[str, Holding] = {}
     for holding in report.holdings.values():
-        ticker = inverse_tickers.get(holding.ticker, holding.ticker)
-        if ticker in holdings:
-            raise ValidationError("Ticker renaming merges holding identities")
+        ticker = restore(holding.ticker)
         holdings[ticker] = replace(holding, ticker=ticker)
-    return replace(
-        report,
-        disposals=disposals,
-        holdings=holdings,
-        years={period: dict(values) for period, values in report.years.items()},
-    )
+    return replace(report, disposals=disposals, holdings=holdings)

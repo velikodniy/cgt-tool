@@ -622,18 +622,29 @@ class SemanticRenamingTests(unittest.TestCase):
         self.assertEqual(restored, original)
         self.assertIn("RENAMED", renamed.holdings)
         self.assertNotIn("A/B~", renamed.holdings)
-        self.assertIsNot(restored.years, renamed.years)
         self.assertEqual(
             restored.disposals[original_sale.key].matches, original_sale.matches
         )
 
-    def test_colliding_rename_is_rejected_not_overwritten(self) -> None:
+    def test_colliding_or_unchanged_rename_is_rejected(self) -> None:
         value = report(holdings=(Holding("A", D(1), D(10)), Holding("B", D(2), D(20))))
-        with self.assertRaisesRegex(ValidationError, "merges holding"):
-            semantic_transform_report(value, {"A": "B"})
-        value = report(disposals=(sale(ticker="A"), sale(ticker="B")))
-        with self.assertRaisesRegex(ValidationError, "merges disposal"):
-            semantic_transform_report(value, {"A": "B"})
+        for inverse in ({"A": "C", "B": "C"}, {"A": "A", "B": "C"}):
+            with self.subTest(inverse=inverse):
+                with self.assertRaisesRegex(ValidationError, "distinct new identities"):
+                    semantic_transform_report(value, inverse)
+
+    def test_report_with_unmapped_ticker_is_rejected(self) -> None:
+        for ticker in ("OLD", "UNKNOWN"):
+            with self.subTest(ticker=ticker):
+                for value in (
+                    report(holdings=(Holding(ticker, D(1), D(10)),)),
+                    report(disposals=(sale(ticker=ticker),)),
+                ):
+                    with self.assertRaisesRegex(
+                        ValidationError,
+                        f"Unexpected ticker in renamed report: {ticker}",
+                    ):
+                        semantic_transform_report(value, {"NEW": "OLD"})
 
 
 if __name__ == "__main__":

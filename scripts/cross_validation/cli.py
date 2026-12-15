@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import itertools
 import json
 import os
 import platform
@@ -46,6 +47,7 @@ from .models import (
     JsonValue,
     NormalizedReport,
     OracleIdentity,
+    Reorganization,
     Transaction,
     ValidationError,
 )
@@ -370,15 +372,32 @@ def check_metamorphic(
     case: CaseResult, transactions: Sequence[Transaction], context: RunContext
 ) -> None:
     tool = case.reports["cgt-tool"]
-    permuted = list(transactions)
-    random.Random(int(case.input_sha256, 16)).shuffle(permuted)
-    renaming = {
-        ticker: f"V{index}"
-        for index, ticker in enumerate(sorted({tx.ticker for tx in transactions}))
-    }
+    # Same-day reorganizations can depend on the order in which they change
+    # whole actual shares. Shuffle each such sequence as a unit.
+    groups: list[list[Transaction]] = []
+    reorganizations: dict[tuple[str, date], list[Transaction]] = {}
+    for tx in transactions:
+        if isinstance(tx, Reorganization):
+            reorg_key = (tx.ticker, tx.date)
+            if reorg_key in reorganizations:
+                reorganizations[reorg_key].append(tx)
+                continue
+            reorganizations[reorg_key] = [tx]
+            groups.append(reorganizations[reorg_key])
+        else:
+            groups.append([tx])
+    random.Random(int(case.input_sha256, 16)).shuffle(groups)
+    permuted = [tx for group in groups for tx in group]
+
+    tickers = {tx.ticker for tx in transactions}
+    candidates = (f"V{index}" for index in itertools.count())
+    fresh_tickers = (ticker for ticker in candidates if ticker not in tickers)
+    renaming = {ticker: next(fresh_tickers) for ticker in sorted(tickers)}
     renamed = [replace(tx, ticker=renaming[tx.ticker]) for tx in transactions]
-    variants: tuple[tuple[str, Sequence[Transaction], Mapping[str, str]], ...] = (
-        ("permutation", permuted, {}),
+    variants: tuple[
+        tuple[str, Sequence[Transaction], Mapping[str, str] | None], ...
+    ] = (
+        ("permutation", permuted, None),
         ("ticker-renaming", renamed, {new: old for old, new in renaming.items()}),
     )
     for name, variant, inverse in variants:
@@ -396,7 +415,8 @@ def check_metamorphic(
             transformed = decode_tool_report(
                 decode_json(result.require_success()), identity, case.input_sha256
             )
-            transformed = semantic_transform_report(transformed, inverse)
+            if inverse is not None:
+                transformed = semantic_transform_report(transformed, inverse)
             case.findings.extend(
                 item
                 for item in compare_reports(tool, transformed)

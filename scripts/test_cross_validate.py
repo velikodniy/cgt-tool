@@ -11,7 +11,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from cross_validation import cli
-from cross_validation.adapters import ORACLE_VERSIONS, oracle_command
+from cross_validation.adapters import (
+    ORACLE_VERSIONS,
+    decode_tool_report,
+    oracle_command,
+)
+from cross_validation.transactions import decode_transactions
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -59,18 +64,40 @@ def oracle_process(data: dict[str, object]) -> list[str]:
     ]
 
 
-def tool_process(report: dict[str, object]) -> list[str]:
-    transactions = report.get("transactions", [])
+def tool_process(report: dict[str, object], *, rename_report: bool = True) -> list[str]:
     return [
         sys.executable,
         "-c",
-        f"import sys; print({json.dumps(transactions)!r} if 'parse' in sys.argv else {json.dumps(report)!r})",
+        f"""
+import json
+import sys
+from pathlib import Path
+
+report = json.loads({json.dumps(report)!r})
+transactions = report.get("transactions", [])
+path = Path(sys.argv[2])
+if sys.argv[1] == "parse":
+    print(json.dumps(transactions))
+else:
+    if {rename_report!r} and path.name == "ticker-renaming.cgt":
+        tickers = {{
+            row["ticker"]: line.split()[2]
+            for row, line in zip(transactions, path.read_text().splitlines(), strict=True)
+        }}
+        for row in [
+            *report["holdings"],
+            *(row for year in report["tax_years"] for row in year["disposals"]),
+            *transactions,
+        ]:
+            row["ticker"] = tickers[row["ticker"]]
+    print(json.dumps(report))
+""",
     ]
 
 
 class RunnerPolicyTests(unittest.TestCase):
     def run_validation(
-        self, data: dict[str, dict[str, object]]
+        self, data: dict[str, dict[str, object]], *, rename_report: bool = True
     ) -> tuple[int, dict[str, object], str, bool]:
         report = json.loads(
             (REPO / "tests/json/Simple.json").read_text(encoding="utf-8")
@@ -80,7 +107,9 @@ class RunnerPolicyTests(unittest.TestCase):
             stdout, stderr = io.StringIO(), io.StringIO()
             with (
                 patch.object(
-                    cli, "resolve_cgt_tool", return_value=tool_process(report)
+                    cli,
+                    "resolve_cgt_tool",
+                    return_value=tool_process(report, rename_report=rename_report),
                 ),
                 patch.object(
                     cli,
@@ -122,6 +151,59 @@ class RunnerPolicyTests(unittest.TestCase):
                 self.assertIn("gain_or_loss", output)
                 self.assertIn("0.01", output)
                 self.assertTrue(bundled)
+
+    def test_report_that_ignores_ticker_renaming_fails(self) -> None:
+        code, results, output, bundled = self.run_validation(
+            {name: oracle_data(name) for name in ORACLE_VERSIONS}, rename_report=False
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(results["outcome"], "FAIL")
+        self.assertTrue(bundled)
+        self.assertIn("Unexpected ticker in renamed report: GB00B41YBW71", output)
+
+    def test_permutation_preserves_split_before_same_day_unsplit(self) -> None:
+        report = {
+            "tax_years": [],
+            "holdings": [{"ticker": "V0", "quantity": "3", "total_cost": "30"}],
+            "transactions": [
+                {
+                    "date": "2024-01-01",
+                    "action": "BUY",
+                    "ticker": "V0",
+                    "amount": "3",
+                    "price": {"amount": "10", "currency": "GBP"},
+                    "fees": {"amount": "0", "currency": "GBP"},
+                },
+                {"date": "2024-01-02", "action": "SPLIT", "ticker": "V0", "ratio": "2"},
+                {
+                    "date": "2024-01-02",
+                    "action": "UNSPLIT",
+                    "ticker": "V0",
+                    "ratio": "2",
+                },
+            ],
+        }
+        transactions = decode_transactions(report["transactions"])
+        case = cli.CaseResult("reorganizations", "reorganizations.cgt", "0" * 64)
+        case.reports["cgt-tool"] = decode_tool_report(report)
+        with tempfile.TemporaryDirectory() as directory:
+            context = cli.RunContext(
+                tuple(tool_process(report)),
+                {},
+                (),
+                Path(directory),
+                Path(directory),
+                {},
+            )
+            cli.check_metamorphic(case, transactions, context)
+        self.assertEqual(case.findings, [])
+        actions = [
+            line.split()[1]
+            for line in case.converted["transform-permutation"].splitlines()
+        ]
+        self.assertLess(actions.index("SPLIT"), actions.index("UNSPLIT"))
+        renamed = case.converted["transform-ticker-renaming"].splitlines()
+        self.assertNotIn("V0", {line.split()[2] for line in renamed})
 
     def test_malformed_calculator_output_is_not_an_empty_success(self) -> None:
         data = {name: oracle_data(name) for name in ORACLE_VERSIONS}

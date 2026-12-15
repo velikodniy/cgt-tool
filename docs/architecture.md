@@ -142,6 +142,9 @@ Seeded generated histories combine random valid trades with sixteen matching,
 tax-year, rounding, income, corporate-action, and FX boundary families. Independent
 input/report invariants, input permutation, and bijective ticker renaming also
 check fixtures and generated histories. Generated files stay outside golden fixtures.
+Permutation preserves the order of reorganizations for the same ticker and date.
+Ticker renaming uses new identities disjoint from the original tickers and rejects
+any ticker in the transformed report that is not one of those new identities.
 
 Generated Same Day and Bed & Breakfast value-event cases include a pool sale after
 the matched disposal and before the distribution. The randomized comparison still
