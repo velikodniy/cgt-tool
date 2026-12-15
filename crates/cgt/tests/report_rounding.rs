@@ -16,8 +16,9 @@ fn disposal_rounding_preserves_exact_legs_and_reconciles_displayed_totals()
     let disposal = year.disposals.first().ok_or("missing disposal")?;
     assert_eq!(year.total_gain, dec!(0.02));
     assert_eq!(year.total_allowable_cost, dec!(0.05));
-    assert_eq!(disposal.total_gain(), dec!(0.02));
-    assert_eq!(disposal.total_allowable_cost(), dec!(0.05));
+    let totals = disposal.totals()?;
+    assert_eq!(totals.gain, dec!(0.02));
+    assert_eq!(totals.allowable_cost, dec!(0.05));
     assert_eq!(disposal.legs[0].allowable_cost, dec!(0.015));
     assert_eq!(disposal.legs[0].gain_or_loss, dec!(0.005));
 

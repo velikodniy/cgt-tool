@@ -66,7 +66,7 @@ fn three_split_rebuys_reconcile_to_one_share() -> Result<(), Box<dyn std::error:
     let transactions = cgt::dsl::parse(include_str!("../../../tests/renderers/thirds.cgt"))?;
     let report = calculate(&transactions, None, None, &Config::embedded()?)?;
     let sale = &report.tax_years[0].disposals[0];
-    assert_eq!(sale.total_allowable_cost(), dec!(15));
+    assert_eq!(sale.totals()?.allowable_cost, dec!(15));
     assert_eq!(
         sale.legs
             .iter()

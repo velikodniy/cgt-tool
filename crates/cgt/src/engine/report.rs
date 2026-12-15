@@ -28,11 +28,7 @@ pub(crate) fn build(
     config: &Config,
     transactions: Option<Vec<Transaction>>,
 ) -> Result<TaxReport, CgtError> {
-    let disposals: Vec<Disposal> = valued
-        .disposals
-        .into_iter()
-        .map(map_disposal)
-        .collect::<Result<_, CgtError>>()?;
+    let disposals: Vec<Disposal> = valued.disposals.into_iter().map(map_disposal).collect();
 
     let dividends = aggregate_dividends(stream)?;
 
@@ -69,64 +65,25 @@ pub(crate) fn build(
 
 /// Preserve precise values in the public model. Disposal totals and displayed
 /// match legs apply the shared rounding policy after aggregation.
-fn map_disposal(priced: PricedDisposal) -> Result<Disposal, CgtError> {
-    let quantity = priced.quantity.normalize();
-    let context = format!("{} on {}", priced.ticker, priced.date);
-    let gross_proceeds = priced.gross_proceeds;
-    let proceeds = priced.net_proceeds;
-    let mut cost = Decimal::ZERO;
-    let mut gain = Decimal::ZERO;
-    let mut legs = Vec::with_capacity(priced.legs.len());
-    for leg in &priced.legs {
-        cost = checked(
-            cost.checked_add(leg.allowable_cost),
-            format!("allowable cost for {context}"),
-        )?;
-        gain = checked(
-            gain.checked_add(leg.gain_or_loss),
-            format!("gain or loss for {context}"),
-        )?;
-        legs.push(MatchLeg {
-            rule: map_rule(leg.rule),
-            quantity: leg.quantity,
-            allowable_cost: leg.allowable_cost,
-            gain_or_loss: leg.gain_or_loss,
-            acquisition_date: leg.acquisition_date,
-        });
-    }
-    checked(
-        gross_proceeds.checked_sub(proceeds),
-        format!("sale fees for {context}"),
-    )?;
-    let displayed_net = checked(
-        round_money(proceeds).checked_sub(round_money(cost)),
-        format!("displayed net proceeds less cost for {context}"),
-    )?;
-    checked(
-        round_money(gain).checked_sub(displayed_net),
-        format!("rounding adjustment for {context}"),
-    )?;
-    check_unit_value(
-        gross_proceeds,
-        quantity,
-        format!("unit price for {context}"),
-    )?;
-    let disposal = Disposal {
+fn map_disposal(priced: PricedDisposal) -> Disposal {
+    Disposal {
         date: priced.date,
         ticker: priced.ticker,
-        quantity,
-        gross_proceeds,
-        proceeds,
-        legs,
-    };
-    for leg in disposal.display_legs() {
-        check_unit_value(
-            leg.allowable_cost,
-            leg.quantity,
-            format!("displayed match unit cost for {context}"),
-        )?;
+        quantity: priced.quantity.normalize(),
+        gross_proceeds: priced.gross_proceeds,
+        proceeds: priced.net_proceeds,
+        legs: priced
+            .legs
+            .into_iter()
+            .map(|leg| MatchLeg {
+                rule: map_rule(leg.rule),
+                quantity: leg.quantity,
+                allowable_cost: leg.allowable_cost,
+                gain_or_loss: leg.gain_or_loss,
+                acquisition_date: leg.acquisition_date,
+            })
+            .collect(),
     }
-    Ok(disposal)
 }
 
 fn check_unit_value(total: Decimal, quantity: Decimal, operation: String) -> Result<(), CgtError> {
@@ -259,7 +216,8 @@ fn summarize(
     let mut total_allowable_cost = Decimal::ZERO;
     for disposal in &disposals {
         // Round the complete disposal before assigning its gain or loss bucket.
-        let net = disposal.total_gain();
+        let totals = disposal.totals()?;
+        let net = totals.gain;
         if net > Decimal::ZERO {
             total_gain = checked(
                 total_gain.checked_add(net),
@@ -278,7 +236,7 @@ fn summarize(
             format!("gross proceeds for {period}"),
         )?;
         total_allowable_cost = checked(
-            total_allowable_cost.checked_add(disposal.total_allowable_cost()),
+            total_allowable_cost.checked_add(totals.allowable_cost),
             format!("allowable cost for {period}"),
         )?;
     }

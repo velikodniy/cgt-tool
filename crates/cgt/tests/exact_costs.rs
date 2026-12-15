@@ -17,9 +17,7 @@ fn same_day_aggregation_preserves_the_half_penny_boundary() -> Result<(), Box<dy
     let transactions = cgt::dsl::parse(include_str!("../../../tests/inputs/ExactMergedCost.cgt"))?;
     let report = calculate(&transactions, None, None, &Config::embedded()?)?;
     assert_eq!(
-        report.tax_years[0].disposals[0]
-            .total_allowable_cost()
-            .round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero),
+        report.tax_years[0].disposals[0].totals()?.allowable_cost,
         dec!(7.01)
     );
     assert_eq!(report.holdings[0].quantity, dec!(0));
@@ -100,8 +98,9 @@ fn recurring_costs_from_three_balances_round_once() -> Result<(), Box<dyn std::e
     let report = calculate(&transactions, None, None, &Config::embedded()?)?;
     let sale = &report.tax_years[0].disposals[0];
     // Three costs of £6.01 / 6 total exactly £3.005.
-    assert_eq!(sale.total_allowable_cost(), dec!(3.01));
-    assert_eq!(sale.total_gain(), dec!(3.00));
+    let totals = sale.totals()?;
+    assert_eq!(totals.allowable_cost, dec!(3.01));
+    assert_eq!(totals.gain, dec!(3.00));
     Ok(())
 }
 

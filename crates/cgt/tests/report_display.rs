@@ -197,12 +197,15 @@ fn direct_reports_return_arithmetic_errors_without_partial_display()
     let extra = original.tax_years[0].disposals[0].legs[0].clone();
     sums.tax_years[0].disposals[0].legs.push(extra);
     assert!(prepare(&sums).is_err());
+    assert!(serde_json::to_value(&sums).is_err());
     let mut adjustment = original.clone();
     adjustment.tax_years[0].disposals[0].proceeds = -Decimal::MAX;
     assert!(prepare(&adjustment).is_err());
+    assert!(serde_json::to_value(&adjustment).is_err());
     let mut fees = original.clone();
     fees.tax_years[0].disposals[0].gross_proceeds = -Decimal::MAX;
     assert!(prepare(&fees).is_err());
+    assert!(serde_json::to_value(&fees).is_err());
     let mut zero = original;
     zero.tax_years[0].disposals[0].quantity = Decimal::ZERO;
     assert_eq!(
@@ -273,5 +276,29 @@ fn direct_reports_preserve_representable_totals_at_decimal_limit()
     assert_eq!(disposal.result.signed, "£0.00");
     assert_eq!(disposal.rounding_adjustment, None);
     assert_eq!(disposal.fees, None);
+    Ok(())
+}
+
+#[test]
+fn recurring_pool_and_repurchase_costs_use_the_same_totals_everywhere()
+-> Result<(), Box<dyn std::error::Error>> {
+    let report = report(
+        "2024-01-01 BUY X 3 @ 1 FEES 1\n\
+         2024-06-01 SELL X 2 @ 10\n\
+         2024-06-02 BUY X 1 @ 10\n",
+        None,
+    )?;
+    let year = &report.tax_years[0];
+    assert_eq!(year.total_allowable_cost, dec!(11.33));
+    assert_eq!(year.net_gain, dec!(8.67));
+    let json = serde_json::to_value(&report)?;
+    let legs = &json["tax_years"][0]["disposals"][0]["matches"];
+    assert_eq!(legs[1]["allowable_cost"], "1.33");
+    assert_eq!(legs[1]["gain_or_loss"], "8.67");
+    let display = prepare(&report)?;
+    let sale = &display.data().tax_years[0].disposals[0];
+    assert_eq!(sale.allowable_cost, "£11.33");
+    assert_eq!(sale.result.signed, "£8.67");
+    assert!(cgt::plain::render(&display).contains("£11.33"));
     Ok(())
 }

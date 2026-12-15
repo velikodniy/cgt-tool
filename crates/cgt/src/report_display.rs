@@ -7,11 +7,9 @@ use thiserror::Error;
 
 use crate::format::{
     format_currency_amount, format_date, format_decimal_trimmed, format_gbp, format_gbp_unit_cost,
-    format_price, format_unit_cost, round_money,
+    format_price, format_unit_cost,
 };
 use crate::model::Operation;
-use crate::money::exact_add;
-use crate::money::precision::MoneySum;
 use crate::report::{Disposal, MatchRule, TaxReport, TaxYearSummary};
 
 /// A complete, immutable display document. Construct it with [`prepare`].
@@ -181,91 +179,13 @@ pub struct ReportNote {
 }
 
 #[derive(Debug, Error)]
-#[error("Report display failed: arithmetic exceeds the supported range or precision for {context}")]
-pub struct DisplayError {
-    context: String,
-}
-
-fn exact_sub(left: Decimal, right: Decimal) -> Option<Decimal> {
-    exact_add(left, -right)
-}
-
-fn arithmetic(
-    value: Option<Decimal>,
-    disposal: &Disposal,
-    field: &str,
-) -> Result<Decimal, DisplayError> {
-    value.ok_or_else(|| DisplayError {
-        context: format!("{field} of {} on {}", disposal.ticker, disposal.date),
-    })
-}
-
-// Public reports can be constructed without the engine's arithmetic preflight.
-// Establish the range and precision before using the shared rounding operations.
-fn preflight(disposal: &Disposal) -> Result<(), DisplayError> {
-    let mut costs = MoneySum::default();
-    let mut gains = MoneySum::default();
-    let mut cost = Decimal::ZERO;
-    let mut gain = Decimal::ZERO;
-    for leg in &disposal.legs {
-        let next_cost = arithmetic(costs.add(leg.allowable_cost), disposal, "matched cost")?;
-        let next_gain = arithmetic(gains.add(leg.gain_or_loss), disposal, "matched result")?;
-        arithmetic(exact_sub(next_cost, cost), disposal, "displayed match cost")?;
-        arithmetic(
-            exact_sub(next_gain, gain),
-            disposal,
-            "displayed match result",
-        )?;
-        cost = next_cost;
-        gain = next_gain;
-    }
-    let independent = arithmetic(
-        exact_sub(round_money(disposal.proceeds), cost),
-        disposal,
-        "net proceeds less cost",
-    )?;
-    arithmetic(
-        exact_sub(gain, independent),
-        disposal,
-        "rounding adjustment",
-    )?;
-    Ok(())
-}
+#[error("Report display failed: {0}")]
+pub struct DisplayError(#[from] crate::CgtError);
 
 fn prepare_disposal(disposal: &Disposal) -> Result<DisplayedDisposal, DisplayError> {
-    preflight(disposal)?;
-    let unit_price = if disposal.quantity.is_zero() {
-        Decimal::ZERO
-    } else {
-        arithmetic(
-            disposal.gross_proceeds.checked_div(disposal.quantity),
-            disposal,
-            "sale unit price",
-        )?
-    };
-    let precise_fees = arithmetic(
-        exact_sub(disposal.gross_proceeds, disposal.proceeds),
-        disposal,
-        "sale fees",
-    )?;
-    let fees = if precise_fees > Decimal::ZERO {
-        Some(format_gbp(arithmetic(
-            exact_sub(
-                round_money(disposal.gross_proceeds),
-                round_money(disposal.proceeds),
-            ),
-            disposal,
-            "displayed sale fees",
-        )?))
-    } else {
-        None
-    };
-    let gain = disposal.total_gain();
-    let adjustment = disposal.rounding_adjustment();
-    let matches = disposal
-        .display_legs()
-        .into_iter()
-        .map(|leg| DisplayedMatchLeg {
+    let mut matches = Vec::with_capacity(disposal.legs.len());
+    let totals = disposal.project(|leg, cost, gain| {
+        matches.push(DisplayedMatchLeg {
             rule_label: match leg.rule {
                 MatchRule::SameDay => "Same Day",
                 MatchRule::BedAndBreakfast => "Bed & Breakfast",
@@ -273,21 +193,23 @@ fn prepare_disposal(disposal: &Disposal) -> Result<DisplayedDisposal, DisplayErr
             },
             rule: leg.rule,
             quantity: format_decimal_trimmed(leg.quantity),
-            allowable_cost: format_gbp(leg.allowable_cost),
-            gain_or_loss: format_gbp(leg.gain_or_loss),
-            unit_cost: UnitCostText::new(leg.allowable_cost, leg.quantity),
+            allowable_cost: format_gbp(cost),
+            gain_or_loss: format_gbp(gain),
+            unit_cost: UnitCostText::new(cost, leg.quantity),
             acquisition_date: leg.acquisition_date.map(DisplayDate::from),
-        })
-        .collect();
+        });
+    })?;
+    let gain = totals.gain;
+    let adjustment = totals.rounding_adjustment;
     Ok(DisplayedDisposal {
         date: disposal.date.into(),
         ticker: disposal.ticker.clone(),
         quantity: format_decimal_trimmed(disposal.quantity),
         gross_proceeds: format_gbp(disposal.gross_proceeds),
         proceeds: format_gbp(disposal.proceeds),
-        sale_unit_price: format!("£{}", format_decimal_trimmed(unit_price)),
-        fees,
-        allowable_cost: format_gbp(disposal.total_allowable_cost()),
+        sale_unit_price: format!("£{}", format_decimal_trimmed(totals.sale_unit_price)),
+        fees: totals.fees.map(format_gbp),
+        allowable_cost: format_gbp(totals.allowable_cost),
         result: DisplayedResult {
             kind: if gain >= Decimal::ZERO {
                 ResultKind::Gain

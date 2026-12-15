@@ -6,8 +6,11 @@ use rust_decimal::Decimal;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+use crate::CgtError;
 use crate::format::round_money;
 use crate::model::{TaxPeriod, Transaction};
+use crate::money::exact_add;
+use crate::money::precision::MoneySum;
 
 /// Serialize a money [`Decimal`] as a 2dp string under the single rounding
 /// policy. Decimals render as JSON strings (matching the currency convention),
@@ -29,7 +32,7 @@ where
 
 /// HMRC share matching rule for a disposal leg. Public wire enum, kept separate
 /// from the engine's internal `value::LegRule` by design.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum MatchRule {
     SameDay,
     BedAndBreakfast,
@@ -70,47 +73,79 @@ pub struct Disposal {
     pub legs: Vec<MatchLeg>,
 }
 
+/// Checked amounts for a disposal, shared by tax summaries and all renderers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DisposalTotals {
+    pub allowable_cost: Decimal,
+    pub gain: Decimal,
+    pub sale_unit_price: Decimal,
+    pub fees: Option<Decimal>,
+    pub rounding_adjustment: Decimal,
+}
+
 impl Disposal {
-    /// Net gain or loss, rounded after all precise match values are added.
-    pub fn total_gain(&self) -> Decimal {
-        round_money(self.legs.iter().map(|leg| leg.gain_or_loss).sum())
+    /// Round the complete disposal, not its individual legs.
+    ///
+    /// # Errors
+    /// Returns an arithmetic error if the result cannot be represented.
+    pub fn totals(&self) -> Result<DisposalTotals, CgtError> {
+        self.project(|_, _, _| {})
     }
 
-    /// Allowable cost, rounded after all precise match costs are added.
-    pub fn total_allowable_cost(&self) -> Decimal {
-        round_money(self.legs.iter().map(|leg| leg.allowable_cost).sum())
-    }
-
-    /// Rounded match values whose sums equal the rounded disposal totals.
-    /// Each leg receives the difference between consecutive rounded totals.
-    pub fn display_legs(&self) -> Vec<MatchLeg> {
-        let mut exact_cost = Decimal::ZERO;
-        let mut exact_gain = Decimal::ZERO;
-        let mut displayed_cost = Decimal::ZERO;
-        let mut displayed_gain = Decimal::ZERO;
-        self.legs
-            .iter()
-            .map(|leg| {
-                exact_cost += leg.allowable_cost;
-                exact_gain += leg.gain_or_loss;
-                let next_cost = round_money(exact_cost);
-                let next_gain = round_money(exact_gain);
-                let display = MatchLeg {
-                    allowable_cost: next_cost - displayed_cost,
-                    gain_or_loss: next_gain - displayed_gain,
-                    ..leg.clone()
-                };
-                displayed_cost = next_cost;
-                displayed_gain = next_gain;
-                display
+    /// Each match gets the difference between successive rounded totals.
+    /// The caller can consume those amounts without copying every leg.
+    pub(crate) fn project(
+        &self,
+        mut emit: impl FnMut(&MatchLeg, Decimal, Decimal),
+    ) -> Result<DisposalTotals, CgtError> {
+        let checked = |value: Option<Decimal>, field: &str| {
+            value.ok_or_else(|| CgtError::ArithmeticOverflow {
+                operation: format!("{field} of {} on {}", self.ticker, self.date),
             })
-            .collect()
-    }
-
-    /// Display-only difference from independently rounded proceeds and cost.
-    /// This value does not change the calculated gain or tax totals.
-    pub fn rounding_adjustment(&self) -> Decimal {
-        self.total_gain() - (round_money(self.proceeds) - self.total_allowable_cost())
+        };
+        let difference = |left, right: Decimal, field| checked(exact_add(left, -right), field);
+        let mut costs = MoneySum::default();
+        let mut gains = MoneySum::default();
+        let mut cost = Decimal::ZERO;
+        let mut gain = Decimal::ZERO;
+        for leg in &self.legs {
+            let next_cost = checked(costs.add(leg.allowable_cost), "matched cost")?;
+            let next_gain = checked(gains.add(leg.gain_or_loss), "matched result")?;
+            let displayed_cost = difference(next_cost, cost, "displayed match cost")?;
+            let displayed_gain = difference(next_gain, gain, "displayed match result")?;
+            if !leg.quantity.is_zero() {
+                checked(displayed_cost.checked_div(leg.quantity), "match unit cost")?;
+            }
+            emit(leg, displayed_cost, displayed_gain);
+            cost = next_cost;
+            gain = next_gain;
+        }
+        let sale_unit_price = if self.quantity.is_zero() {
+            Decimal::ZERO
+        } else {
+            checked(
+                self.gross_proceeds.checked_div(self.quantity),
+                "sale unit price",
+            )?
+        };
+        let net = round_money(self.proceeds);
+        let fees = if difference(self.gross_proceeds, self.proceeds, "sale fees")? > Decimal::ZERO {
+            Some(difference(
+                round_money(self.gross_proceeds),
+                net,
+                "displayed sale fees",
+            )?)
+        } else {
+            None
+        };
+        let independent = difference(net, cost, "net proceeds less cost")?;
+        Ok(DisposalTotals {
+            allowable_cost: cost,
+            gain,
+            sale_unit_price,
+            fees,
+            rounding_adjustment: difference(gain, independent, "rounding adjustment")?,
+        })
     }
 }
 
@@ -119,7 +154,17 @@ impl Serialize for Disposal {
     where
         S: Serializer,
     {
-        let rounding_adjustment = self.rounding_adjustment();
+        let mut matches = Vec::with_capacity(self.legs.len());
+        let totals = self
+            .project(|leg, allowable_cost, gain_or_loss| {
+                matches.push(MatchLeg {
+                    allowable_cost,
+                    gain_or_loss,
+                    ..leg.clone()
+                });
+            })
+            .map_err(serde::ser::Error::custom)?;
+        let rounding_adjustment = totals.rounding_adjustment;
         let fields = if rounding_adjustment.is_zero() { 6 } else { 7 };
         let mut disposal = serializer.serialize_struct("Disposal", fields)?;
         disposal.serialize_field("date", &self.date)?;
@@ -127,9 +172,7 @@ impl Serialize for Disposal {
         disposal.serialize_field("quantity", &ExactDecimal(self.quantity))?;
         disposal.serialize_field("gross_proceeds", &MoneyField(self.gross_proceeds))?;
         disposal.serialize_field("proceeds", &MoneyField(self.proceeds))?;
-        // The legs are emitted under `matches` (the equivalence harness reads
-        // `matches` or `legs`; this matches the existing wire vocabulary).
-        disposal.serialize_field("matches", &self.display_legs())?;
+        disposal.serialize_field("matches", &matches)?;
         if !rounding_adjustment.is_zero() {
             disposal.serialize_field("rounding_adjustment", &MoneyField(rounding_adjustment))?;
         }
