@@ -5,12 +5,12 @@ edition.workspace = true
 
 [dependencies]
 cgt = { path = "../cgt" }
-chrono = "0.4.45"
+chrono = "0.4.46"
 typst = "0.15.1"
 typst-layout = "0.15.1"
-typst-as-lib = "0.16.0"
+typst-as-lib = "0.18.0"
 typst-pdf = "0.15.1"
-thiserror = "2.0.20"
+thiserror = "2.0.21"
 
 [lints]
 workspace = true
