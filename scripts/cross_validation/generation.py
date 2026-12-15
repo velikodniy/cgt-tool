@@ -1,6 +1,6 @@
 """Seeded valid histories and independent, closed-form motif expectations.
 
-Version 1 uses Python 3.12's Random with a SHA-256-derived per-case seed.
+Uses Python 3.12's Random with a SHA-256-derived per-case seed.
 Random-walk tickers never share a pool with a boundary motif. Expectations
 come from actual-share bookkeeping and explicit motif algebra, not a parser
 or a second implementation of the general tax matching algorithm.
@@ -28,7 +28,7 @@ from .models import (
 )
 from .transactions import render_transactions
 
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 FAMILY_NAMES = (
     "pool",
     "same_day",
@@ -305,10 +305,13 @@ def _value_event(rng: random.Random, family: str, cycle: int) -> _Motif:
     sale = _trade(date(2024, 6, 1), ticker, "SELL", 20 * k, 20)
     variant = cycle % 4
     rows: list[Transaction] = [opening, sale]
-    # Four separate variants: before disposal; after pool disposal; after a
-    # Same Day leg; after a B&B leg. Later buys never share a pre-event date.
+    # Place the distribution before or after disposal, including after a Same Day
+    # or B&B match.
+    # Same Day and B&B variants add a second disposal before the distribution.
+    # The pinned Swift oracle otherwise applies the distribution to the earlier
+    # acquisition match. The original histories remain exact weekly diagnostics.
     event_day = date(2024, 5, 1) if variant == 0 else date(2024, 7, 15)
-    held = 40 * k if variant == 0 else (30 if variant >= 2 else 20) * k
+    held = (40, 20, 25, 25)[variant] * k
     delta = (10 if family == "accumulation" else -8) * k
     if family == "accumulation":
         event: Transaction = Accumulation(
@@ -330,6 +333,7 @@ def _value_event(rng: random.Random, family: str, cycle: int) -> _Motif:
             event_day, ticker, 0, "CAPRETURN", held, _money(10 * k), _money(2 * k)
         )
     rows.append(event)
+    pool_sale = None
     if variant >= 2:
         rebuy_day = sale.date if variant == 2 else sale.date + timedelta(days=10)
         rebuy = _trade(rebuy_day, ticker, "BUY", 10 * k, 12)
@@ -337,14 +341,19 @@ def _value_event(rng: random.Random, family: str, cycle: int) -> _Motif:
         # Half of the sale is matched to the £120k rebuy, half to the
         # opening pool. That rebuy never enters the carried pool.
         cost = 120 * k + 100 * k
-        remaining = 300 * k + delta
+        pool_sale = _trade(date(2024, 7, 1), ticker, "SELL", 5 * k, 20)
+        rows.append(pool_sale)
+        remaining = 250 * k + delta
     elif variant == 0:
         cost = (400 * k + delta) / 2
         remaining = cost
     else:
         cost = 200 * k
         remaining = 200 * k + delta
-    return _Motif(tuple(rows), {ticker: remaining}, _disposal(sale, cost))
+    disposals = _disposal(sale, cost)
+    if pool_sale is not None:
+        disposals.update(_disposal(pool_sale, 50 * k))
+    return _Motif(tuple(rows), {ticker: remaining}, disposals)
 
 
 def _fx(rng: random.Random) -> _Motif:
@@ -434,6 +443,7 @@ def generate_case(seed: int, index: int) -> GeneratedCase:
     """Generate one indexed history without consulting cgt-tool or an oracle."""
     if index < 0:
         raise ValueError("case index must be nonnegative")
+    # Keep the original random stream when a motif changes.
     digest = hashlib.sha256(f"cgt-validation-v1:{seed}:{index}".encode()).digest()
     rng = random.Random(int.from_bytes(digest, "big"))
     family = FAMILY_NAMES[index % len(FAMILY_NAMES)]

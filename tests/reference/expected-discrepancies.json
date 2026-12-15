@@ -228,6 +228,390 @@
         "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
         "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
       ]
+    },
+    {
+      "id": "swift-value-2119-45-allowable_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-45.cgt",
+      "input_sha256": "fd1f3bab5d496d59392691631f653200480f1a5ca9072d3777315beb297a26d6",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2024~125|2024-06-01|VALUE/allowable_cost",
+      "tool_value": "2420.00",
+      "oracle_value": "2456.67",
+      "reason": "Worked basis: disposal cost £2420; closing pool £3410 after the £110 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-45-gain_or_loss",
+      "fixture": "tests/reference/value-event-diagnostics/2119-45.cgt",
+      "input_sha256": "fd1f3bab5d496d59392691631f653200480f1a5ca9072d3777315beb297a26d6",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2024~125|2024-06-01|VALUE/gain_or_loss",
+      "tool_value": "1980.00",
+      "oracle_value": "1943.33",
+      "reason": "Worked basis: disposal cost £2420; closing pool £3410 after the £110 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-45-total_gain",
+      "fixture": "tests/reference/value-event-diagnostics/2119-45.cgt",
+      "input_sha256": "fd1f3bab5d496d59392691631f653200480f1a5ca9072d3777315beb297a26d6",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/total_gain",
+      "tool_value": "2848.20",
+      "oracle_value": "2811.53",
+      "reason": "Worked basis: disposal cost £2420; closing pool £3410 after the £110 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-45-net_gain",
+      "fixture": "tests/reference/value-event-diagnostics/2119-45.cgt",
+      "input_sha256": "fd1f3bab5d496d59392691631f653200480f1a5ca9072d3777315beb297a26d6",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/net_gain",
+      "tool_value": "2848.20",
+      "oracle_value": "2811.53",
+      "reason": "Worked basis: disposal cost £2420; closing pool £3410 after the £110 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-45-total_allowable_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-45.cgt",
+      "input_sha256": "fd1f3bab5d496d59392691631f653200480f1a5ca9072d3777315beb297a26d6",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/total_allowable_cost",
+      "tool_value": "7539.89",
+      "oracle_value": "7576.56",
+      "reason": "Worked basis: disposal cost £2420; closing pool £3410 after the £110 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-45-total_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-45.cgt",
+      "input_sha256": "fd1f3bab5d496d59392691631f653200480f1a5ca9072d3777315beb297a26d6",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/holdings/VALUE/total_cost",
+      "tool_value": "3410.00",
+      "oracle_value": "3373.33",
+      "reason": "Worked basis: disposal cost £2420; closing pool £3410 after the £110 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-46-allowable_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-46.cgt",
+      "input_sha256": "2de155ce3a7ff368105dca5ddf6b5805ba3ed26b97ccb0c6d6cb335e5ab1e92d",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2024~125|2024-06-01|VALUE/allowable_cost",
+      "tool_value": "3960.00",
+      "oracle_value": "3912.00",
+      "reason": "Worked basis: disposal cost £3960; closing pool £5256 after the £-144 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-46-gain_or_loss",
+      "fixture": "tests/reference/value-event-diagnostics/2119-46.cgt",
+      "input_sha256": "2de155ce3a7ff368105dca5ddf6b5805ba3ed26b97ccb0c6d6cb335e5ab1e92d",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2024~125|2024-06-01|VALUE/gain_or_loss",
+      "tool_value": "3240.00",
+      "oracle_value": "3288.00",
+      "reason": "Worked basis: disposal cost £3960; closing pool £5256 after the £-144 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-46-total_gain",
+      "fixture": "tests/reference/value-event-diagnostics/2119-46.cgt",
+      "input_sha256": "2de155ce3a7ff368105dca5ddf6b5805ba3ed26b97ccb0c6d6cb335e5ab1e92d",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/total_gain",
+      "tool_value": "4279.69",
+      "oracle_value": "4327.69",
+      "reason": "Worked basis: disposal cost £3960; closing pool £5256 after the £-144 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-46-net_gain",
+      "fixture": "tests/reference/value-event-diagnostics/2119-46.cgt",
+      "input_sha256": "2de155ce3a7ff368105dca5ddf6b5805ba3ed26b97ccb0c6d6cb335e5ab1e92d",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/net_gain",
+      "tool_value": "-1096.27",
+      "oracle_value": "-1048.27",
+      "reason": "Worked basis: disposal cost £3960; closing pool £5256 after the £-144 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-46-total_allowable_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-46.cgt",
+      "input_sha256": "2de155ce3a7ff368105dca5ddf6b5805ba3ed26b97ccb0c6d6cb335e5ab1e92d",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/total_allowable_cost",
+      "tool_value": "15055.26",
+      "oracle_value": "15007.26",
+      "reason": "Worked basis: disposal cost £3960; closing pool £5256 after the £-144 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-46-total_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-46.cgt",
+      "input_sha256": "2de155ce3a7ff368105dca5ddf6b5805ba3ed26b97ccb0c6d6cb335e5ab1e92d",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/holdings/VALUE/total_cost",
+      "tool_value": "5256.00",
+      "oracle_value": "5304.00",
+      "reason": "Worked basis: disposal cost £3960; closing pool £5256 after the £-144 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-61-allowable_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-61.cgt",
+      "input_sha256": "ae5df40b59281b7a6a7e790cb07e593463d420184cb74fc94dd01deff7c0baec",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2024~125|2024-06-01|VALUE/allowable_cost",
+      "tool_value": "1980.00",
+      "oracle_value": "2010.00",
+      "reason": "Worked basis: disposal cost £1980; closing pool £2790 after the £90 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-61-gain_or_loss",
+      "fixture": "tests/reference/value-event-diagnostics/2119-61.cgt",
+      "input_sha256": "ae5df40b59281b7a6a7e790cb07e593463d420184cb74fc94dd01deff7c0baec",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2024~125|2024-06-01|VALUE/gain_or_loss",
+      "tool_value": "1620.00",
+      "oracle_value": "1590.00",
+      "reason": "Worked basis: disposal cost £1980; closing pool £2790 after the £90 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-61-total_gain",
+      "fixture": "tests/reference/value-event-diagnostics/2119-61.cgt",
+      "input_sha256": "ae5df40b59281b7a6a7e790cb07e593463d420184cb74fc94dd01deff7c0baec",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/total_gain",
+      "tool_value": "4996.58",
+      "oracle_value": "4966.58",
+      "reason": "Worked basis: disposal cost £1980; closing pool £2790 after the £90 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-61-net_gain",
+      "fixture": "tests/reference/value-event-diagnostics/2119-61.cgt",
+      "input_sha256": "ae5df40b59281b7a6a7e790cb07e593463d420184cb74fc94dd01deff7c0baec",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/net_gain",
+      "tool_value": "3594.71",
+      "oracle_value": "3564.71",
+      "reason": "Worked basis: disposal cost £1980; closing pool £2790 after the £90 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-61-total_allowable_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-61.cgt",
+      "input_sha256": "ae5df40b59281b7a6a7e790cb07e593463d420184cb74fc94dd01deff7c0baec",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/total_allowable_cost",
+      "tool_value": "19109.41",
+      "oracle_value": "19139.41",
+      "reason": "Worked basis: disposal cost £1980; closing pool £2790 after the £90 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-61-total_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-61.cgt",
+      "input_sha256": "ae5df40b59281b7a6a7e790cb07e593463d420184cb74fc94dd01deff7c0baec",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/holdings/VALUE/total_cost",
+      "tool_value": "2790.00",
+      "oracle_value": "2760.00",
+      "reason": "Worked basis: disposal cost £1980; closing pool £2790 after the £90 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-62-allowable_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-62.cgt",
+      "input_sha256": "b775a2ff29eb1241744325e985600c01e4569bc488d124eb9840f7fe0af7531a",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2024~125|2024-06-01|VALUE/allowable_cost",
+      "tool_value": "1760.00",
+      "oracle_value": "1738.67",
+      "reason": "Worked basis: disposal cost £1760; closing pool £2336 after the £-64 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-62-gain_or_loss",
+      "fixture": "tests/reference/value-event-diagnostics/2119-62.cgt",
+      "input_sha256": "b775a2ff29eb1241744325e985600c01e4569bc488d124eb9840f7fe0af7531a",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2024~125|2024-06-01|VALUE/gain_or_loss",
+      "tool_value": "1440.00",
+      "oracle_value": "1461.33",
+      "reason": "Worked basis: disposal cost £1760; closing pool £2336 after the £-64 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-62-total_gain",
+      "fixture": "tests/reference/value-event-diagnostics/2119-62.cgt",
+      "input_sha256": "b775a2ff29eb1241744325e985600c01e4569bc488d124eb9840f7fe0af7531a",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/total_gain",
+      "tool_value": "3562.90",
+      "oracle_value": "3584.23",
+      "reason": "Worked basis: disposal cost £1760; closing pool £2336 after the £-64 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-62-net_gain",
+      "fixture": "tests/reference/value-event-diagnostics/2119-62.cgt",
+      "input_sha256": "b775a2ff29eb1241744325e985600c01e4569bc488d124eb9840f7fe0af7531a",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/net_gain",
+      "tool_value": "407.05",
+      "oracle_value": "428.38",
+      "reason": "Worked basis: disposal cost £1760; closing pool £2336 after the £-64 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-62-total_allowable_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-62.cgt",
+      "input_sha256": "b775a2ff29eb1241744325e985600c01e4569bc488d124eb9840f7fe0af7531a",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2024~125/total_allowable_cost",
+      "tool_value": "14024.27",
+      "oracle_value": "14002.94",
+      "reason": "Worked basis: disposal cost £1760; closing pool £2336 after the £-64 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
+    },
+    {
+      "id": "swift-value-2119-62-total_cost",
+      "fixture": "tests/reference/value-event-diagnostics/2119-62.cgt",
+      "input_sha256": "b775a2ff29eb1241744325e985600c01e4569bc488d124eb9840f7fe0af7531a",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/holdings/VALUE/total_cost",
+      "tool_value": "2336.00",
+      "oracle_value": "2357.33",
+      "reason": "Worked basis: disposal cost £1760; closing pool £2336 after the £-64 change. Swift assigns one third of that change to the disposed match instead of the pool.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Calculator/BedAndBreakfastMatcher.swift#L173-L254"
+      ]
     }
   ]
 }

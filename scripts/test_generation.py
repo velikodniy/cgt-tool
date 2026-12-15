@@ -79,7 +79,7 @@ class GenerationTests(unittest.TestCase):
                     generate_case(seed + 1, 2)  # No shared random state.
                     second = generate_case(seed, index)
                     self.assertEqual(first, second)
-                    self.assertEqual(first.version, 1)
+                    self.assertEqual(first.version, 2)
                     self.assertEqual(first.seed, seed)
                     self.assertEqual(first.index, index)
                     self.assertEqual(
@@ -361,7 +361,21 @@ class GenerationTests(unittest.TestCase):
                     remaining = 200 * k + delta
                 else:
                     expected_cost = 220 * k
-                    remaining = 300 * k + delta
+                    pool_sale = next(
+                        tx
+                        for tx in rows
+                        if isinstance(tx, Trade) and tx.date == date(2024, 7, 1)
+                    )
+                    self.assertEqual(pool_sale.action, "SELL")
+                    self.assertLess(pool_sale.date, event.date)
+                    pool_sale_cost = pool_sale.amount * opening.price.amount
+                    remaining = 300 * k - pool_sale_cost + delta
+                    self.assertEqual(
+                        case.expected_disposals["2024/25|2024-07-01|VALUE"][
+                            "allowable_cost"
+                        ],
+                        rounded(pool_sale_cost),
+                    )
                     rebuy = next(
                         tx
                         for tx in rows
@@ -372,7 +386,9 @@ class GenerationTests(unittest.TestCase):
                     self.assertEqual(rebuy.date, date(2024, 6, 1 if cycle == 2 else 11))
                 self.assertEqual(case.expected_costs["VALUE"], remaining)
                 self.assertEqual(
-                    next(iter(case.expected_disposals.values()))["allowable_cost"],
+                    case.expected_disposals["2024/25|2024-06-01|VALUE"][
+                        "allowable_cost"
+                    ],
                     rounded(expected_cost),
                 )
                 self.assertEqual(event.total_value.amount, 10 * k)

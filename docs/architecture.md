@@ -142,6 +142,13 @@ Seeded generated histories combine random valid trades with sixteen matching,
 tax-year, rounding, income, corporate-action, and FX boundary families. Independent
 input/report invariants, input permutation, and bijective ticker renaming also
 check fixtures and generated histories. Generated files stay outside golden fixtures.
+
+Generated Same Day and Bed & Breakfast value-event cases include a pool sale after
+the matched disposal and before the distribution. The randomized comparison still
+checks both sales and the remaining pool. The weekly run also checks the
+[four original seed 2119 histories](../tests/reference/value-event-diagnostics/)
+separately against Swift. Only their exact reviewed discrepancies are accepted.
+
 FX validation uses the committed monthly snapshot and provenance in
 [`tests/reference/`](../tests/reference/); calculations cannot fetch live rates.
 

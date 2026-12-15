@@ -96,17 +96,32 @@ jobs:
           if (( smoke_status != 0 || comparison_status != 0 )); then
             exit 1
           fi
+      - name: Run archived Swift value-event diagnostics
+        id: diagnostics
+        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.validation.outcome != 'skipped' }}
+        env:
+          CGT_TOOL_BIN: ${{ github.workspace }}/target/release/cgt-tool
+          CGT_SWIFT_ORACLE_BIN: ${{ github.workspace }}/scripts/adapters/swift/.build/release/cgt-validation-oracle
+          UV_OFFLINE: 'true'
+        run: |
+          echo '## Archived Swift value-event diagnostics' >> "$GITHUB_STEP_SUMMARY"
+          directory=tests/reference/value-event-diagnostics
+          uv run --locked --group oracles python scripts/cross-validate.py \
+            "$directory"/2119-{45,46,61,62}.cgt --oracles cgtcalc \
+            --artifacts target/validation/value-event-diagnostics
       - name: Retain failure summary
         if: always()
         env:
           SMOKE_STATUS: ${{ steps.validation.outputs.smoke_status || 'not run' }}
           COMPARISON_STATUS: ${{ steps.validation.outputs.comparison_status || 'not run' }}
+          DIAGNOSTIC_OUTCOME: ${{ steps.diagnostics.outcome || 'not run' }}
         run: |
           python - <<'PY'
           import os
           from pathlib import Path
           with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as stream:
               stream.write(f"\nSmoke exit: {os.environ['SMOKE_STATUS']}; comparison exit: {os.environ['COMPARISON_STATUS']}.\n")
+              stream.write(f"Archived Swift value-event diagnostics: {os.environ['DIAGNOSTIC_OUTCOME']}.\n")
               if not Path('target/validation/results.json').is_file():
                   stream.write('Validation did not produce a run report; inspect the failed setup/build step. No comparison coverage is claimed.\n')
           PY
