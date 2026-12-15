@@ -116,6 +116,8 @@ The whole-share restriction for `UNSPLIT` applies to actual holdings, not the ta
 The tool assumes that this distribution qualifies for cost reduction under the [documented tax limits](tax-rules.md#capital-returns).
 If the net return exceeds the remaining basis, calculation fails with an error referencing TCGA92/S122 and CG57847.
 A positive net return against a fully disposed or never-held pool also fails.
+If fees exceed the distribution, only a pool with shares can absorb the excess fees.
+An empty pool carries no cost into the next purchase.
 The tool does not implement part-disposal treatment under S122(1) or elections under S122(4).
 
 `ACCUMULATION` adds its `TOTAL` value to the existing pool cost.

@@ -144,14 +144,14 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
                 EventKind::CapitalReturn {
                     total_value, fees, ..
                 } => {
-                    // Exceeds-basis must error at any quantity, even against a
-                    // drained or never-held holding (CG57847); read basis via
-                    // get so a never-held ticker errors without a phantom pool.
+                    // Drained pools remain in the report, but like absent pools
+                    // they have no shares to carry a basis adjustment.
                     let net = checked(total_value.checked_sub(*fees), "capital return net amount")
                         .map_err(|error| error.at_transaction(&event.ticker, event.date))?;
-                    let basis = pools
-                        .get(&event.ticker)
-                        .map_or(Decimal::ZERO, |pool| pool.cost);
+                    let held = pools
+                        .get_mut(&event.ticker)
+                        .filter(|pool| pool.quantity.is_positive());
+                    let basis = held.as_ref().map_or(Decimal::ZERO, |pool| pool.cost);
                     if net > basis {
                         return Err(CgtError::CapitalReturnExceedsBasis {
                             ticker: event.ticker.clone(),
@@ -160,7 +160,7 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
                             basis,
                         });
                     }
-                    if let Some(pool) = pools.get_mut(&event.ticker) {
+                    if let Some(pool) = held {
                         pool.cost = checked(pool.cost.checked_sub(net), "capital return basis")
                             .map_err(|error| error.at_transaction(&event.ticker, event.date))?; // TCGA92/S122(2)
                     }

@@ -43,3 +43,31 @@ fn exact_partial_cost_does_not_fall_below_half_a_penny() -> Result<(), Box<dyn s
     assert_eq!(report.holdings[0].total_cost, dec!(6.03));
     Ok(())
 }
+
+#[test]
+fn excess_return_fees_cannot_create_a_basis_without_shares()
+-> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::embedded()?;
+    for history in [
+        "",
+        "2024-01-01 BUY ABC 1 @ 10\n2024-03-01 SELL ABC 1 @ 11\n",
+    ] {
+        let adjusted = format!("{history}2024-04-01 CAPRETURN ABC 1 TOTAL 1 FEES 2\n");
+        let repurchase = cgt::dsl::parse(&format!("{adjusted}2024-04-02 BUY ABC 1 @ 10\n"))?;
+        let report = calculate(&repurchase, None, None, &config)?;
+        assert_eq!(report.holdings[0].total_cost, dec!(10));
+
+        let positive = cgt::dsl::parse(&format!("{adjusted}2024-04-02 CAPRETURN ABC 1 TOTAL 1\n"))?;
+        assert!(matches!(
+            calculate(&positive, None, None, &config),
+            Err(cgt::CgtError::CapitalReturnExceedsBasis { basis, .. }) if basis.is_zero()
+        ));
+    }
+    let held =
+        cgt::dsl::parse("2024-01-01 BUY ABC 1 @ 10\n2024-04-01 CAPRETURN ABC 1 TOTAL 1 FEES 2\n")?;
+    assert_eq!(
+        calculate(&held, None, None, &config)?.holdings[0].total_cost,
+        dec!(11)
+    );
+    Ok(())
+}
