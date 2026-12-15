@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
+from cross_validation.comparison import validate_invariants
 from cross_validation.invariants import check_inputs, semantic_transform_report
 from cross_validation.models import (
     Accumulation,
@@ -105,12 +106,18 @@ def fields(findings: tuple[Finding, ...]) -> set[str]:
 class InputLedgerTests(unittest.TestCase):
     def test_ledger_uses_dates_and_daily_acquisitions_before_sales(self) -> None:
         records: tuple[Transaction, ...] = (
-            trade("2024-06-01", "3", sell=True, index=0),
+            trade("2024-06-01", "3", sell=True, index=0, price="20"),
             trade("2024-06-01", "8", index=1),
         )
         value = report(
             holdings=(Holding("CHECK", D(5), D(50)),),
-            disposals=(sale(quantity="3"),),
+            disposals=(
+                replace(
+                    sale(quantity="3", cost="30", gain="30"),
+                    gross_proceeds=D(60),
+                    proceeds=D(60),
+                ),
+            ),
             years={"2024/25": income_year()},
         )
         self.assertEqual(check_inputs(value, records, {}), ())
@@ -159,7 +166,7 @@ class InputLedgerTests(unittest.TestCase):
     def test_omitted_depleted_pool_is_equivalent_to_zero(self) -> None:
         records = (
             trade("2024-01-01", "4"),
-            trade("2024-06-01", "4", sell=True, index=1),
+            trade("2024-06-01", "4", sell=True, index=1, price="20"),
         )
         value = report(disposals=(sale(),), years={"2024/25": income_year()})
         self.assertEqual(check_inputs(value, records, {}), ())
@@ -167,8 +174,8 @@ class InputLedgerTests(unittest.TestCase):
     def test_sales_group_by_date_ticker_not_input_rows(self) -> None:
         records = (
             trade("2024-01-01", "10"),
-            trade("2024-06-01", "1.25", sell=True, index=1),
-            trade("2024-06-01", "2.75", sell=True, index=2),
+            trade("2024-06-01", "1.25", sell=True, index=1, price="20"),
+            trade("2024-06-01", "2.75", sell=True, index=2, price="20"),
         )
         value = report(
             disposals=(sale(),),
@@ -184,6 +191,81 @@ class InputLedgerTests(unittest.TestCase):
         missing = replace(value, disposals={})
         found = check_inputs(missing, records, {})
         self.assertTrue(any(item.tool_value is None for item in found))
+
+    def test_grouped_proceeds_keep_own_fx_rates_and_round_after_grouping(self) -> None:
+        records = (
+            replace(trade("2024-01-01", "7"), price=money("0.02", "USD")),
+            replace(
+                trade("2024-06-01", "2", sell=True, index=1),
+                price=money("0.5", "USD"),
+                fees=money("0.034"),
+            ),
+            replace(
+                trade("2024-06-01", "4", sell=True, index=2),
+                price=money("0.25", "USD"),
+                fees=money("0.062", "EUR"),
+            ),
+            replace(
+                trade("2024-06-01", "1", sell=True, index=3),
+                price=money("1", "USD"),
+            ),
+        )
+        rates = {
+            ("2024-01", "USD"): D(2),
+            ("2024-06", "USD"): D(3),
+            ("2024-06", "EUR"): D(2),
+        }
+
+        def calculated(proceeds: str, gain: str) -> NormalizedReport:
+            disposal = replace(
+                sale(quantity="7", cost="0.07", gain=gain),
+                gross_proceeds=D("1.00"),
+                proceeds=D(proceeds),
+            )
+            return report(
+                disposals=(disposal,),
+                years={
+                    "2024/25": {
+                        **income_year(),
+                        "disposal_count": 1,
+                        "gross_proceeds": D("1.00"),
+                        "total_allowable_cost": D("0.07"),
+                        "total_gain": D(gain),
+                        "total_loss": D(0),
+                        "net_gain": D(gain),
+                        "exempt_amount": D(3000),
+                        "taxable_gain": D(0),
+                    }
+                },
+            )
+
+        # Three USD 1 rows convert to exactly GBP 1. Net is GBP 0.935.
+        correct = calculated("0.94", "0.87")
+        self.assertEqual(validate_invariants(correct), ())
+        self.assertEqual(check_inputs(correct, records, rates), ())
+
+        # Treating the GBP fee as USD changes the rounded proceeds and gain.
+        wrong = calculated("0.96", "0.89")
+        self.assertEqual(validate_invariants(wrong), ())
+        findings = check_inputs(wrong, records, rates)
+        self.assertEqual(
+            fields(findings), {"/disposals/2024~125|2024-06-01|CHECK/proceeds"}
+        )
+        self.assertEqual(findings[0].delta, D("-0.02"))
+
+        disposal = next(iter(correct.disposals.values()))
+        altered_gross = replace(disposal, gross_proceeds=D("0.99"))
+        wrong = replace(correct, disposals={altered_gross.key: altered_gross})
+        self.assertEqual(
+            fields(check_inputs(wrong, records, rates)),
+            {"/disposals/2024~125|2024-06-01|CHECK/gross_proceeds"},
+        )
+
+        del rates[("2024-06", "EUR")]
+        self.assertEqual(
+            fields(check_inputs(wrong, records, rates)),
+            {"/inputs/2/fx/EUR", "/disposals/2024~125|2024-06-01|CHECK/gross_proceeds"},
+        )
 
     def test_split_inside_bb_window_uses_actual_post_action_shares(self) -> None:
         records = (

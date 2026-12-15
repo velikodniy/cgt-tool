@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, DecimalException, localcontext
+from fractions import Fraction
 
 from .models import (
     Accumulation,
@@ -115,6 +116,8 @@ def _check_inputs(
     quantities: dict[str, Decimal] = {}
     invalid_tickers: set[str] = set()
     sales: dict[str, Decimal] = {}
+    sale_money: dict[str, tuple[Fraction | None, Fraction | None]] = {}
+    zero_money = Fraction()
     income: dict[str, dict[str, Decimal]] = {}
     failed_income: set[tuple[str, str]] = set()
     periods: set[str] = set()
@@ -137,13 +140,42 @@ def _check_inputs(
                 reason = f"No corresponding input value; {reason}"
             findings.append(_finding(report, field, actual, expected, reason))
 
+    def add_sale_money(
+        total: Fraction | None,
+        amount: Decimal,
+        currency: str,
+        month: str,
+        missing_fx: set[str],
+    ) -> Fraction | None:
+        if total is None or not amount:
+            return total
+        if currency in missing_fx:
+            return None
+        # Repeating FX quotients must not push an exact midpoint below half a penny.
+        value = Fraction(amount)
+        if currency != "GBP":
+            value /= Fraction(rates[month, currency])
+        return total + value
+
+    def sale_pennies(value: Fraction) -> Decimal:
+        pennies, remainder = divmod(abs(value.numerator) * 100, value.denominator)
+        if 2 * remainder >= value.denominator:
+            pennies += 1
+        return Decimal(-pennies if value < 0 else pennies).scaleb(-2)
+
     for record in sorted(
         transactions, key=lambda value: (value.date, _ORDER[value.action], value.index)
     ):
         base = ("inputs", str(record.index))
+        sale = None
+        if isinstance(record, Trade) and record.action == "SELL":
+            period = _period(record.date)
+            sale = period, f"{period}|{record.date.isoformat()}|{record.ticker}"
         invalid = _invalid_fields(record)
         if invalid:
             invalid_tickers.add(record.ticker)
+            if sale is not None:
+                sale_money[sale[1]] = None, None
             for field, value, positive in invalid:
                 findings.append(
                     _finding(
@@ -161,12 +193,14 @@ def _check_inputs(
 
         # Preflight every effective monetary field, not just income. No-op
         # accumulations and zero money never require an exchange rate.
+        missing_fx: set[str] = set()
         for money in transaction_money(record):
             if money.currency == "GBP" or money.amount == 0:
                 continue
             rate_key = (record.date.isoformat()[:7], money.currency)
             rate = rates.get(rate_key)
             if rate is None or not rate.is_finite() or rate <= 0:
+                missing_fx.add(money.currency)
                 findings.append(
                     _finding(
                         report,
@@ -181,13 +215,31 @@ def _check_inputs(
         ticker = record.ticker
         held = quantities.setdefault(ticker, _ZERO)
         if isinstance(record, Trade):
-            if record.action == "BUY":
+            if sale is None:
                 quantities[ticker] = held + record.amount
             else:
                 quantities[ticker] = held - record.amount
-                key = f"{_period(record.date)}|{record.date.isoformat()}|{ticker}"
+                period, key = sale
                 sales[key] = sales.get(key, _ZERO) + record.amount
-                periods.add(_period(record.date))
+                periods.add(period)
+                gross, fees = sale_money.get(key, (zero_money, zero_money))
+                month = record.date.isoformat()[:7]
+                sale_money[key] = (
+                    add_sale_money(
+                        gross,
+                        record.amount * record.price.amount,
+                        record.price.currency,
+                        month,
+                        missing_fx,
+                    ),
+                    add_sale_money(
+                        fees,
+                        record.fees.amount,
+                        record.fees.currency,
+                        month,
+                        missing_fx,
+                    ),
+                )
                 if quantities[ticker] < 0:
                     invalid_tickers.add(ticker)
                     findings.append(
@@ -238,12 +290,7 @@ def _check_inputs(
             for field, money in zip(
                 _INCOME, (record.total_value, record.tax_paid), strict=True
             ):
-                rate = rates.get((record.date.isoformat()[:7], money.currency))
-                if (
-                    money.amount != 0
-                    and money.currency != "GBP"
-                    and (rate is None or not rate.is_finite() or rate <= 0)
-                ):
+                if money.amount and money.currency in missing_fx:
                     failed_income.add((period, field))
                     continue
                 totals[field] += to_gbp(money, record.date, rates)
@@ -287,6 +334,23 @@ def _check_inputs(
             sales.get(key),
             "Disposal presence and exact quantity must equal grouped input sales",
         )
+        if disposal is None:
+            continue
+        gross, fees = sale_money.get(key, (None, None))
+        if gross is not None:
+            compare(
+                _path("disposals", key, "gross_proceeds"),
+                disposal.gross_proceeds,
+                sale_pennies(gross),
+                "Gross proceeds must sum independently converted sale prices before penny rounding",
+            )
+            if fees is not None:
+                compare(
+                    _path("disposals", key, "proceeds"),
+                    disposal.proceeds,
+                    sale_pennies(gross - fees),
+                    "Net proceeds must deduct independently converted sale fees before penny rounding",
+                )
 
     for period in sorted(periods | report.years.keys()):
         year = report.years.get(period)
