@@ -1,7 +1,7 @@
 //! PDF layout and export of prepared reports using embedded Typst.
 
 use cgt::report::MatchRule;
-use cgt::report_display::{DisplayedDisposal, ReportDisplay, ResultKind};
+use cgt::report_display::{DisplayedDisposal, DisplayedTaxYear, ReportDisplay, ResultKind};
 use chrono::Local;
 use thiserror::Error;
 use typst::foundations::{Dict, IntoValue, Value};
@@ -24,188 +24,141 @@ pub enum PdfError {
 }
 
 fn text(value: &str) -> Value {
-    value.to_owned().into_value()
+    Value::Str(value.into())
 }
 
 fn optional_text(value: Option<&str>) -> Value {
     value.map(text).unwrap_or(Value::None)
 }
 
-fn build_template_data(report: &ReportDisplay) -> Dict {
-    let report = report.data();
-    let mut data = Dict::new();
-    data.insert(
-        "generation_date".into(),
-        Local::now().format("%d/%m/%Y").to_string().into_value(),
-    );
-    let mut summary_rows = Vec::new();
-    let mut tax_years = Vec::new();
-    for year in &report.tax_years {
-        let mut row = Dict::new();
-        row.insert("period".into(), text(&year.period));
-        row.insert("disposal_count".into(), text(&year.disposal_count));
-        row.insert("net_gain".into(), text(&year.net_gain));
-        row.insert("total_gain".into(), text(&year.total_gain));
-        row.insert("total_loss".into(), text(&year.total_loss));
-        row.insert("gross_proceeds".into(), text(&year.gross_proceeds));
-        row.insert("exemption".into(), text(&year.exempt_amount));
-        row.insert("taxable".into(), text(&year.taxable_gain));
-        row.insert(
-            "has_dividend_totals".into(),
-            year.dividend.is_some().into_value(),
-        );
-        row.insert(
-            "has_dividend_tax".into(),
-            year.dividend
-                .as_ref()
-                .is_some_and(|dividend| dividend.tax_paid.is_some())
-                .into_value(),
-        );
-        row.insert(
-            "dividend_income".into(),
-            optional_text(
-                year.dividend
-                    .as_ref()
-                    .map(|dividend| dividend.income.as_str()),
-            ),
-        );
-        row.insert(
-            "dividend_tax_paid".into(),
-            optional_text(
-                year.dividend
-                    .as_ref()
-                    .and_then(|dividend| dividend.tax_paid.as_deref()),
-            ),
-        );
-        summary_rows.push(row.into_value());
-
-        let mut details = Dict::new();
-        details.insert("period".into(), text(&year.period));
-        details.insert(
-            "disposals".into(),
-            year.disposals
-                .iter()
-                .map(build_disposal_dict)
-                .map(IntoValue::into_value)
-                .collect::<Vec<_>>()
-                .into_value(),
-        );
-        tax_years.push(details.into_value());
-    }
-    data.insert("summary_rows".into(), summary_rows.into_value());
-    data.insert("tax_years".into(), tax_years.into_value());
-
-    let holdings: Vec<_> = report
-        .holdings
-        .iter()
-        .map(|holding| {
-            let mut row = Dict::new();
-            row.insert("ticker".into(), text(&holding.ticker));
-            row.insert("quantity".into(), text(&holding.quantity));
-            row.insert("avg_cost".into(), text(&holding.unit_cost.money));
-            row.into_value()
-        })
-        .collect();
-    data.insert("has_holdings".into(), (!holdings.is_empty()).into_value());
-    data.insert("holdings_rows".into(), holdings.into_value());
-
-    let trades: Vec<_> = report
-        .trades
-        .iter()
-        .map(|trade| {
-            let mut row = Dict::new();
-            row.insert("date".into(), text(&trade.date.uk));
-            row.insert("type".into(), text(trade.action));
-            row.insert("ticker".into(), text(&trade.ticker));
-            row.insert("quantity".into(), text(&trade.quantity));
-            row.insert("price".into(), text(&trade.price));
-            row.insert("fees".into(), text(&trade.fees));
-            row.into_value()
-        })
-        .collect();
-    data.insert("has_transactions".into(), (!trades.is_empty()).into_value());
-    data.insert("transaction_rows".into(), trades.into_value());
-
-    let events: Vec<_> = report
-        .asset_events
-        .iter()
-        .map(|event| {
-            let mut row = Dict::new();
-            row.insert("date".into(), text(&event.date.uk));
-            row.insert("type".into(), text(event.action));
-            row.insert("ticker".into(), text(&event.ticker));
-            row.insert("amount".into(), optional_text(event.amount.as_deref()));
-            row.insert("value".into(), optional_text(event.value.as_deref()));
-            row.into_value()
-        })
-        .collect();
-    data.insert("has_asset_events".into(), (!events.is_empty()).into_value());
-    data.insert("asset_event_rows".into(), events.into_value());
-
-    let mut note_numbers = Dict::new();
-    for (index, note) in report.notes.iter().enumerate() {
-        note_numbers.insert(note.kind.key().into(), (index + 1).to_string().into_value());
-    }
-    data.insert("note_numbers".into(), note_numbers.into_value());
-    data.insert(
-        "notes".into(),
-        report
-            .notes
-            .iter()
-            .map(|note| text(note.text))
-            .collect::<Vec<_>>()
-            .into_value(),
-    );
-    data
+fn record<const N: usize>(fields: [(&str, Value); N]) -> Dict {
+    fields
+        .into_iter()
+        .map(|(name, value)| (name.into(), value))
+        .collect()
 }
 
-fn build_disposal_dict(disposal: &DisplayedDisposal) -> Dict {
-    let mut dict = Dict::new();
-    dict.insert("ticker".into(), text(&disposal.ticker));
-    dict.insert("date".into(), text(&disposal.date.uk));
-    dict.insert("quantity".into(), text(&disposal.quantity));
-    dict.insert("gross_proceeds".into(), text(&disposal.gross_proceeds));
-    dict.insert("proceeds".into(), text(&disposal.proceeds));
-    dict.insert("total_gain".into(), text(&disposal.result.signed));
-    dict.insert("gain_magnitude".into(), text(&disposal.result.magnitude));
-    dict.insert(
-        "is_gain".into(),
-        (disposal.result.kind == ResultKind::Gain).into_value(),
-    );
-    dict.insert("total_cost".into(), text(&disposal.allowable_cost));
-    dict.insert(
-        "has_rounding_adjustment".into(),
-        disposal.rounding_adjustment.is_some().into_value(),
-    );
-    dict.insert(
-        "rounding_adjustment".into(),
-        optional_text(disposal.rounding_adjustment.as_deref()),
-    );
-    dict.insert("unit_price".into(), text(&disposal.sale_unit_price));
-    dict.insert("has_fees".into(), disposal.fees.is_some().into_value());
-    dict.insert("fees".into(), optional_text(disposal.fees.as_deref()));
-    let matches: Vec<_> = disposal
-        .matches
-        .iter()
-        .map(|leg| {
-            let mut row = Dict::new();
-            let rule = match leg.rule {
-                MatchRule::SameDay => "SAME_DAY",
-                MatchRule::BedAndBreakfast => "BED_AND_BREAKFAST",
-                MatchRule::Section104 => "SECTION_104",
-            };
-            row.insert("rule".into(), text(rule));
-            row.insert("quantity".into(), text(&leg.quantity));
-            row.insert("unit_cost".into(), text(&leg.unit_cost.money));
-            row.insert(
-                "acquisition_date".into(),
-                optional_text(leg.acquisition_date.as_ref().map(|date| date.uk.as_str())),
-            );
-            row.into_value()
-        })
-        .collect();
-    dict.insert("matches".into(), matches.into_value());
-    dict
+fn records<T>(items: &[T], build: impl FnMut(&T) -> Dict) -> Value {
+    Value::Array(items.iter().map(build).map(IntoValue::into_value).collect())
+}
+
+fn build_template_data(report: &ReportDisplay) -> Dict {
+    let report = report.data();
+    record([
+        (
+            "generation_date",
+            Local::now().format("%d/%m/%Y").to_string().into_value(),
+        ),
+        ("tax_years", records(&report.tax_years, build_tax_year)),
+        (
+            "holdings",
+            records(&report.holdings, |holding| {
+                record([
+                    ("ticker", text(&holding.ticker)),
+                    ("quantity", text(&holding.quantity)),
+                    ("unit_cost", text(&holding.unit_cost.money)),
+                ])
+            }),
+        ),
+        (
+            "trades",
+            records(&report.trades, |trade| {
+                record([
+                    ("date", text(&trade.date.uk)),
+                    ("action", text(trade.action)),
+                    ("ticker", text(&trade.ticker)),
+                    ("quantity", text(&trade.quantity)),
+                    ("price", text(&trade.price)),
+                    ("fees", text(&trade.fees)),
+                ])
+            }),
+        ),
+        (
+            "asset_events",
+            records(&report.asset_events, |event| {
+                record([
+                    ("date", text(&event.date.uk)),
+                    ("action", text(event.action)),
+                    ("ticker", text(&event.ticker)),
+                    ("amount", optional_text(event.amount.as_deref())),
+                    ("value", optional_text(event.value.as_deref())),
+                ])
+            }),
+        ),
+        (
+            "notes",
+            records(&report.notes, |note| {
+                record([("kind", text(note.kind.key())), ("text", text(note.text))])
+            }),
+        ),
+    ])
+}
+
+fn build_tax_year(year: &DisplayedTaxYear) -> Dict {
+    let dividend = year.dividend.as_ref().map(|dividend| {
+        record([
+            ("income", text(&dividend.income)),
+            ("tax_paid", optional_text(dividend.tax_paid.as_deref())),
+        ])
+    });
+    record([
+        ("period", text(&year.period)),
+        ("disposal_count", text(&year.disposal_count)),
+        ("net_gain", text(&year.net_gain)),
+        ("total_gain", text(&year.total_gain)),
+        ("total_loss", text(&year.total_loss)),
+        ("gross_proceeds", text(&year.gross_proceeds)),
+        ("exempt_amount", text(&year.exempt_amount)),
+        ("taxable_gain", text(&year.taxable_gain)),
+        ("dividend", dividend.into_value()),
+        ("disposals", records(&year.disposals, build_disposal)),
+    ])
+}
+
+fn build_disposal(disposal: &DisplayedDisposal) -> Dict {
+    let kind = match disposal.result.kind {
+        ResultKind::Gain => "gain",
+        ResultKind::Loss => "loss",
+    };
+    let result = record([
+        ("kind", text(kind)),
+        ("signed", text(&disposal.result.signed)),
+        ("magnitude", text(&disposal.result.magnitude)),
+    ]);
+    record([
+        ("ticker", text(&disposal.ticker)),
+        ("date", text(&disposal.date.uk)),
+        ("quantity", text(&disposal.quantity)),
+        ("gross_proceeds", text(&disposal.gross_proceeds)),
+        ("proceeds", text(&disposal.proceeds)),
+        ("sale_unit_price", text(&disposal.sale_unit_price)),
+        ("fees", optional_text(disposal.fees.as_deref())),
+        ("allowable_cost", text(&disposal.allowable_cost)),
+        ("result", result.into_value()),
+        (
+            "rounding_adjustment",
+            optional_text(disposal.rounding_adjustment.as_deref()),
+        ),
+        (
+            "matches",
+            records(&disposal.matches, |leg| {
+                let rule = match leg.rule {
+                    MatchRule::SameDay => "SAME_DAY",
+                    MatchRule::BedAndBreakfast => "BED_AND_BREAKFAST",
+                    MatchRule::Section104 => "SECTION_104",
+                };
+                record([
+                    ("rule", text(rule)),
+                    ("quantity", text(&leg.quantity)),
+                    ("unit_cost", text(&leg.unit_cost.money)),
+                    (
+                        "acquisition_date",
+                        optional_text(leg.acquisition_date.as_ref().map(|date| date.uk.as_str())),
+                    ),
+                ])
+            }),
+        ),
+    ])
 }
 
 /// Render a PDF from prepared display data.
@@ -343,6 +296,41 @@ mod tests {
     }
 
     #[test]
+    fn rendered_years_keep_optional_income_and_disposals_separate()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let text = rendered_text(
+            "2023-06-01 DIVIDEND CASH TOTAL 11\n\
+             2024-01-01 BUY FUND 1 @ 5\n\
+             2024-06-01 SELL FUND 1 @ 3\n\
+             2025-06-01 DIVIDEND CASH TOTAL 22 TAX 2\n",
+        )?;
+        let (summary, details) = text
+            .split_once("Disposal Details")
+            .ok_or("Missing disposal details")?;
+        assert!(
+            summary.contains(
+                "Dividend income 2023/24: £11.00 Dividend income 2025/26: £22.00 (tax paid: £2.00)"
+            ),
+            "{text}"
+        );
+        let (details, _) = details.split_once("Holdings").ok_or("Missing holdings")?;
+        assert!(
+            details.contains(
+                "Tax Year 2023/24 No disposals recorded for this period. Tax Year 2024/25"
+            ),
+            "{text}"
+        );
+        assert!(details.contains("LOSS £2.00"), "{text}");
+        assert!(
+            details.contains("Tax Year 2025/26 No disposals recorded for this period."),
+            "{text}"
+        );
+        assert!(!details.contains("Net Proceeds"), "{text}");
+        assert!(!details.contains("Rounding adjustment"), "{text}");
+        Ok(())
+    }
+
+    #[test]
     fn rendered_sale_fees_reconcile_displayed_proceeds() -> Result<(), Box<dyn std::error::Error>> {
         let text = rendered_text(
             "2024-01-01 BUY FEE 1 @ 0.5\n\
@@ -402,28 +390,24 @@ mod tests {
         Ok(cgt::report_display::prepare(&report)?)
     }
 
-    fn fixture_names() -> Vec<String> {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/inputs");
-        let mut names: Vec<String> = std::fs::read_dir(&dir)
-            .expect("read tests/inputs")
-            .filter_map(Result::ok)
-            .filter_map(|e| {
-                let p = e.path();
-                (p.extension().is_some_and(|x| x == "cgt")).then(|| {
-                    p.file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                })
-            })
-            .collect();
+    fn fixture_names() -> std::io::Result<Vec<String>> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/inputs");
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "cgt")
+                && let Some(stem) = path.file_stem()
+            {
+                names.push(stem.to_string_lossy().into_owned());
+            }
+        }
         names.sort();
-        names
+        Ok(names)
     }
 
     #[test]
     fn every_fixture_renders_a_valid_pdf() -> Result<(), Box<dyn std::error::Error>> {
-        let names = fixture_names();
+        let names = fixture_names()?;
         assert!(names.len() >= 40, "fixture discovery found too few inputs");
         for name in &names {
             let pdf = render(&report_for(name)?)?;

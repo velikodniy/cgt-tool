@@ -2,15 +2,10 @@
 #let data = (
   generation_date: "",
   notes: (),
-  note_numbers: (:),
-  summary_rows: (),
   tax_years: (),
-  has_holdings: false,
-  holdings_rows: (),
-  has_transactions: false,
-  transaction_rows: (),
-  has_asset_events: false,
-  asset_event_rows: (),
+  holdings: (),
+  trades: (),
+  asset_events: (),
 ) + sys.inputs
 
 // Color palette - Minimal, professional grayscale
@@ -19,7 +14,6 @@
 #let border-color = rgb("#D0D7DE")
 #let header-bg = rgb("#F6F8FA")
 #let alt-row = rgb("#FAFBFC")
-#let accent-blue = text-dark
 #let gain-green = rgb("#2F6F3E")
 #let loss-red = rgb("#8A2D2D")
 
@@ -53,12 +47,9 @@
 }
 
 #let note-marker(kind) = {
-  let number = data.note_numbers.at(kind, default: none)
-  if number != none { super(number) }
+  let index = data.notes.position(note => note.kind == kind)
+  if index != none { super(str(index + 1)) }
 }
-
-#let gain-label(is-gain) = if is-gain { "GAIN" } else { "LOSS" }
-#let gain-color(is-gain) = if is-gain { gain-green } else { loss-red }
 
 #let match-text(item) = {
   let qty = item.quantity
@@ -122,30 +113,30 @@
     text(size: 8pt)[*Exemption*],
     text(size: 8pt)[*Taxable gain*#note-marker("taxable_gain")],
   ),
-  ..data.summary_rows
-    .map(row => (
-      row.period,
-      str(row.disposal_count),
-      row.net_gain,
-      row.total_gain,
-      row.total_loss,
-      row.gross_proceeds,
-      row.exemption,
-      row.taxable,
+  ..data.tax_years
+    .map(year => (
+      year.period,
+      year.disposal_count,
+      year.net_gain,
+      year.total_gain,
+      year.total_loss,
+      year.gross_proceeds,
+      year.exempt_amount,
+      year.taxable_gain,
     ))
     .flatten()
 )
 #v(0.2em)
-#for row in data.summary_rows.filter(row => row.has_dividend_totals) [
-  Dividend income #row.period: #row.dividend_income
-  #if row.has_dividend_tax [(tax paid: #row.dividend_tax_paid)]
+#for year in data.tax_years.filter(year => year.dividend != none) [
+  Dividend income #year.period: #year.dividend.income
+  #if year.dividend.tax_paid != none [(tax paid: #year.dividend.tax_paid)]
   #parbreak()
 ]
 #if data.notes.len() > 0 [
   #block[
     #set text(size: 6pt, fill: text-muted)
     *Notes:*
-    #enum(numbering: "1.", ..data.notes)
+    #enum(numbering: "1.", ..data.notes.map(note => note.text))
   ]
 ]
 
@@ -160,8 +151,9 @@
   ] else [
     #for (i, disposal) in year.disposals.enumerate() [
       #let is-last = i == year.disposals.len() - 1
-      #let result-color = gain-color(disposal.is_gain)
-      #let gain-text = gain-label(disposal.is_gain)
+      #let is-gain = disposal.result.kind == "gain"
+      #let result-color = if is-gain { gain-green } else { loss-red }
+      #let gain-text = if is-gain { "GAIN" } else { "LOSS" }
 
       #box(
         stroke: none,
@@ -179,7 +171,7 @@
             #text(fill: text-muted)[Sold #disposal.date]
           ],
           [
-            #text(weight: "bold", fill: result-color)[#gain-text #disposal.gain_magnitude]
+            #text(weight: "bold", fill: result-color)[#gain-text #disposal.result.magnitude]
           ]
         )
         #v(0.25em)
@@ -213,16 +205,16 @@
               columns: (auto, auto),
               gutter: 0.3em,
               align: (right, right),
-              [Gross Proceeds:], [#disposal.quantity #sym.times #disposal.unit_price = #disposal.gross_proceeds],
-              ..if disposal.has_fees {
+              [Gross Proceeds:], [#disposal.quantity #sym.times #disposal.sale_unit_price = #disposal.gross_proceeds],
+              ..if disposal.fees != none {
                 ([Net Proceeds:], [#disposal.gross_proceeds #sym.minus #disposal.fees = #disposal.proceeds])
               } else { () },
-              [Cost:], [#disposal.total_cost],
-              ..if disposal.has_rounding_adjustment {
+              [Cost:], [#disposal.allowable_cost],
+              ..if disposal.rounding_adjustment != none {
                 ([Rounding adjustment:], [#disposal.rounding_adjustment])
               } else { () },
               line(length: 100%, stroke: 0.35pt + border-color), line(length: 100%, stroke: 0.35pt + border-color),
-              [*Result:*], [#text(weight: "bold", fill: result-color)[#disposal.total_gain]]
+              [*Result:*], [#text(weight: "bold", fill: result-color)[#disposal.result.signed]]
             )
           ]
         )
@@ -239,7 +231,7 @@
 // Holdings Section
 = Holdings
 
-#if not data.has_holdings [
+#if data.holdings.len() == 0 [
   _No remaining holdings._
 ] else [
   #table(
@@ -251,11 +243,11 @@
     table.header(
       [*Ticker*], [*Quantity*], [*Avg Cost*],
     ),
-    ..data.holdings_rows
+    ..data.holdings
       .map(row => (
         row.ticker,
         row.quantity,
-        row.avg_cost,
+        row.unit_cost,
       ))
       .flatten()
   )
@@ -264,7 +256,7 @@
 // Transactions Section
 = Transactions
 
-#if not data.has_transactions [
+#if data.trades.len() == 0 [
   _No transactions._
 ] else [
   #table(
@@ -276,10 +268,10 @@
     table.header(
       [*Date*], [*Type*], [*Ticker*], [*Qty*], [*Price*], [*Fees*],
     ),
-    ..data.transaction_rows
+    ..data.trades
       .map(row => (
         row.date,
-        row.type,
+        row.action,
         row.ticker,
         row.quantity,
         row.price,
@@ -290,7 +282,7 @@
 ]
 
 // Asset Events Section (if any)
-#if data.has_asset_events [
+#if data.asset_events.len() > 0 [
   == Asset Events
 
   #table(
@@ -302,17 +294,13 @@
     table.header(
       [*Date*], [*Type*], [*Ticker*], [*Amount*], [*Value*],
     ),
-    ..data.asset_event_rows
+    ..data.asset_events
       .map(row => (
         row.date,
-        row.type,
+        row.action,
         row.ticker,
         if row.amount == none { "-" } else { row.amount },
-        if row.value == none {
-          "-"
-        } else {
-          row.value
-        },
+        if row.value == none { "-" } else { row.value },
       ))
       .flatten()
   )
