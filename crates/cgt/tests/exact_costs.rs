@@ -116,3 +116,42 @@ fn recurring_cost_just_below_a_half_penny_does_not_round_up()
     assert_eq!(report.tax_years[0].total_loss, dec!(0));
     Ok(())
 }
+
+#[test]
+fn convert_the_total_before_using_the_basis_or_rounding_proceeds()
+-> Result<(), Box<dyn std::error::Error>> {
+    let transactions =
+        cgt::dsl::parse(include_str!("../../../tests/renderers/whole-trade-fx.cgt"))?;
+    let report = calculate(
+        &transactions,
+        None,
+        Some(&cgt::FxRates::bundled()),
+        &Config::embedded()?,
+    )?;
+    // February 2024: $1.269 per pound. The capital return consumes £1 exactly.
+    let sale = &report.tax_years[0].disposals[0];
+    assert_eq!(sale.gross_proceeds, dec!(1.005));
+    assert_eq!(sale.proceeds, dec!(0.995));
+    assert_eq!(sale.legs[0].allowable_cost, dec!(0));
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/renderers/whole-trade-fx.json"))?;
+    assert_eq!(serde_json::to_value(sale)?, expected);
+    Ok(())
+}
+
+#[test]
+fn foreign_gross_can_exceed_the_decimal_limit_when_gbp_fits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tx = cgt::dsl::parse("2024-02-01 BUY ABC 2 @ 50000000000000000000000000000 USD\n")?;
+    let report = calculate(
+        &tx,
+        None,
+        Some(&cgt::FxRates::bundled()),
+        &Config::embedded()?,
+    )?;
+    assert_eq!(
+        report.holdings[0].total_cost,
+        dec!(78802206461780929866036249015)
+    );
+    Ok(())
+}

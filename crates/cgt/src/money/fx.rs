@@ -42,6 +42,16 @@ impl FxRates {
         currency: Currency,
         date: NaiveDate,
     ) -> Result<Decimal, FxConversionError> {
+        amount
+            .checked_div(self.units_per_gbp(currency, date)?)
+            .ok_or_else(|| overflow(currency, date))
+    }
+
+    pub(crate) fn units_per_gbp(
+        &self,
+        currency: Currency,
+        date: NaiveDate,
+    ) -> Result<Decimal, FxConversionError> {
         let units_per_gbp = match &self.0 {
             Backend::Bundled(rates) => rates
                 .monthly_rate(currency.code(), date)
@@ -53,13 +63,10 @@ impl FxRates {
                 .copied()
                 .ok_or_else(|| missing_rate(currency, date))?,
         };
-        amount
-            .checked_div(units_per_gbp)
-            .ok_or_else(|| FxConversionError::ArithmeticOverflow {
-                currency: currency.code().to_string(),
-                year: date.year(),
-                month: date.month(),
-            })
+        if units_per_gbp <= Decimal::ZERO {
+            return Err(overflow(currency, date));
+        }
+        Ok(units_per_gbp)
     }
 }
 
@@ -75,6 +82,14 @@ impl FxRates {
             })
             .collect();
         Self(Backend::Fixed(map))
+    }
+}
+
+fn overflow(currency: Currency, date: NaiveDate) -> FxConversionError {
+    FxConversionError::ArithmeticOverflow {
+        currency: currency.code().to_string(),
+        year: date.year(),
+        month: date.month(),
     }
 }
 

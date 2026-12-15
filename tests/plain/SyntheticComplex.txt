@@ -20,7 +20,7 @@ Notes:
 
 1) SELL 235 ACME on 15/05/2020 - LOSS £38.21
    Same Day: 235 shares
-   Gross Proceeds: 235 × £20.118439198507341607852681107 = £4,727.83
+   Gross Proceeds: 235 × £20.118439198507341607852681106 = £4,727.83
    Net Proceeds: £4,727.83 - £0.08 fees = £4,727.75
    Cost: £4,765.96
    Result: -£38.21
@@ -216,7 +216,7 @@ Notes:
 
 9) SELL 517 ACME on 15/11/2023 - LOSS £42.60
    Same Day: 517 shares
-   Gross Proceeds: 517 × £29.455201837873318017722349851 = £15,228.34
+   Gross Proceeds: 517 × £29.455201837873318017722349853 = £15,228.34
    Net Proceeds: £15,228.34 - £0.18 fees = £15,228.16
    Cost: £15,270.76
    Result: -£42.60
@@ -256,7 +256,7 @@ Notes:
 
 2) SELL 564 ACME on 15/05/2024 - LOSS £45.47
    Same Day: 564 shares
-   Gross Proceeds: 564 × £35.241229830617323593160472025 = £19,876.05
+   Gross Proceeds: 564 × £35.241229830617323593160472023 = £19,876.05
    Net Proceeds: £19,876.05 - £0.19 fees = £19,875.86
    Cost: £19,921.33
    Result: -£45.47
@@ -270,7 +270,7 @@ Notes:
 
 4) SELL 564 ACME on 15/08/2024 - LOSS £43.46
    Same Day: 564 shares
-   Gross Proceeds: 564 × £36.752858129363922350955267397 = £20,728.61
+   Gross Proceeds: 564 × £36.752858129363922350955267399 = £20,728.61
    Net Proceeds: £20,728.61 - £0.18 fees = £20,728.43
    Cost: £20,771.89
    Result: -£43.46

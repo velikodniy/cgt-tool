@@ -13,6 +13,7 @@ use rust_decimal::Decimal;
 
 use crate::error::CgtError;
 use crate::model::{Operation, Transaction};
+use crate::money::precision::{decimal, rational};
 use crate::money::{CurrencyAmount, FxRates, checked, exact_add};
 
 /// Position of an event in its [`EventStream`].
@@ -193,31 +194,39 @@ fn kind_to_gbp(
     date: NaiveDate,
     fx_rates: Option<&FxRates>,
 ) -> Result<EventKind, CgtError> {
+    let trade = |quantity: Decimal,
+                 price: &CurrencyAmount,
+                 fees: &CurrencyAmount|
+     -> Result<Trade, CgtError> {
+        let gross = if price.is_gbp() {
+            checked(quantity.checked_mul(price.amount), "trade gross total")?
+        } else {
+            let rates = require_rates(fx_rates, price, date)?;
+            let rate = rates.units_per_gbp(price.currency, date)?;
+            // Neither a recurring GBP unit price nor the foreign gross
+            // has to fit in a decimal if the converted total does.
+            decimal(
+                &(rational(quantity) * rational(price.amount) / rational(rate)),
+                0,
+            )?
+        };
+        Ok(Trade {
+            quantity,
+            gross,
+            fees: amount_to_gbp(fees, date, fx_rates)?,
+        })
+    };
     match operation {
         Operation::Buy {
             amount,
             price,
             fees,
-        } => Ok(EventKind::Buy(Trade {
-            quantity: *amount,
-            gross: checked(
-                amount.checked_mul(amount_to_gbp(price, date, fx_rates)?),
-                "trade gross total",
-            )?,
-            fees: amount_to_gbp(fees, date, fx_rates)?,
-        })),
+        } => trade(*amount, price, fees).map(EventKind::Buy),
         Operation::Sell {
             amount,
             price,
             fees,
-        } => Ok(EventKind::Sell(Trade {
-            quantity: *amount,
-            gross: checked(
-                amount.checked_mul(amount_to_gbp(price, date, fx_rates)?),
-                "trade gross total",
-            )?,
-            fees: amount_to_gbp(fees, date, fx_rates)?,
-        })),
+        } => trade(*amount, price, fees).map(EventKind::Sell),
         Operation::Dividend {
             total_value,
             tax_paid,
@@ -259,12 +268,19 @@ fn amount_to_gbp(
     if amount.is_gbp() {
         return Ok(amount.amount);
     }
-    let rates = fx_rates.ok_or_else(|| CgtError::MissingFxRate {
+    Ok(amount.to_gbp(date, require_rates(fx_rates, amount, date)?)?)
+}
+
+fn require_rates<'a>(
+    rates: Option<&'a FxRates>,
+    amount: &CurrencyAmount,
+    date: NaiveDate,
+) -> Result<&'a FxRates, CgtError> {
+    rates.ok_or_else(|| CgtError::MissingFxRate {
         currency: amount.code().to_string(),
         year: date.year(),
         month: date.month(),
-    })?;
-    Ok(amount.to_gbp(date, rates)?)
+    })
 }
 
 /// Aggregate one day's raw events and append them in canonical order.

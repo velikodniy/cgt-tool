@@ -139,6 +139,8 @@ This also applies after a day containing both purchases and sales.
 Foreign amounts use HMRC monthly exchange rates for the transaction month.
 The [`hmrc-rates`](https://crates.io/crates/hmrc-rates) dependency bundles the monthly series from February 2014 onward at build time.
 GBP amounts need no conversion.
+For a foreign trade, the tool divides the entire foreign gross (quantity times price) by the rate, not the unit price alone.
+Fees use their own currency and the same transaction date.
 A missing currency/month pair produces `MissingFxRate`, with no fallback to another month.
 If the required month is published, install a release that includes its rates.
 
