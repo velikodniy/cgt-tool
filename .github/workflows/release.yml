@@ -43,48 +43,72 @@ jobs:
       - test
       - cross-validation
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
             artifact_name: cgt-tool
             asset_name: cgt-tool-linux-x86_64
           - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
             artifact_name: cgt-tool
             asset_name: cgt-tool-linux-aarch64
           - target: x86_64-apple-darwin
+            runner: macos-15-intel
             artifact_name: cgt-tool
             asset_name: cgt-tool-macos-x86_64
           - target: aarch64-apple-darwin
+            runner: macos-15
             artifact_name: cgt-tool
             asset_name: cgt-tool-macos-aarch64
           - target: x86_64-pc-windows-gnu
+            runner: ubuntu-24.04
             artifact_name: cgt-tool.exe
             asset_name: cgt-tool-windows-x86_64.exe
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - name: Build for ${{ matrix.target }}
-        uses: zijiren233/cargo-cross@v1
+      - name: Setup Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          targets: ${{ matrix.target }}
-          profile: release
-          package: cgt-cli
-      - name: Rename artifact
+          target: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install musl toolchain
+        if: endsWith(matrix.target, '-linux-musl')
         run: |
-          mkdir -p artifacts/
-          mv target/${{ matrix.target }}/release/${{ matrix.artifact_name }} artifacts/${{ matrix.asset_name }}
-      - name: Generate SHA256 checksums
-        uses: Solratic/checksum-action@v1
-        with:
-          pattern: artifacts/${{ matrix.asset_name }}
-          suffix: sha256
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          echo 'CC=musl-gcc' >> "$GITHUB_ENV"
+      - name: Install MinGW toolchain
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - name: Build CLI
+        run: cargo build --locked --release -p cgt-cli --target "$TARGET"
+      - name: Package binary and checksum
+        env:
+          BINARY: ${{ matrix.artifact_name }}
+          ASSET: ${{ matrix.asset_name }}
+        run: |
+          mkdir -p artifacts
+          path="artifacts/$ASSET"
+          mv "target/$TARGET/release/$BINARY" "$path"
+          hash=$(shasum -a 256 "$path")
+          printf '%s\n' "${hash%% *}" > "$path.sha256"
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ matrix.target }}
+          if-no-files-found: error
           path: |
             artifacts/${{ matrix.asset_name }}
             artifacts/${{ matrix.asset_name }}.sha256
@@ -118,18 +142,19 @@ jobs:
           format: tgz
           dest: .
           destfilename: cgt-tool-wasm-${{ env.RELEASE_TAG }}
-      - name: Generate SHA256 checksums
-        uses: Solratic/checksum-action@v1
-        with:
-          pattern: cgt-tool-wasm-${{ env.RELEASE_TAG }}.tgz
-          suffix: sha256
+      - name: Generate SHA256 checksum
+        run: |
+          archive="cgt-tool-wasm-${RELEASE_TAG}.tgz"
+          hash=$(shasum -a 256 "$archive")
+          printf '%s\n' "${hash%% *}" > "$archive.sha256"
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
           name: wasm-package
+          if-no-files-found: error
           path: |
             cgt-tool-wasm-${{ env.RELEASE_TAG }}.tgz
-            cgt-tool-wasm-${{ env.RELEASE_TAG }}.sha256
+            cgt-tool-wasm-${{ env.RELEASE_TAG }}.tgz.sha256
   release:
     name: Create GitHub Release
     needs: [build, build-wasm]
