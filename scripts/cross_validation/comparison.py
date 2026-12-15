@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import cast
 from urllib.parse import urlsplit
 
-from .adapters import ORACLE_VERSIONS, decode_json, derived_years
+from .adapters import ORACLE_VERSIONS, _sum, decode_json, derived_years
 from .models import (
     Disposal,
     Finding,
@@ -40,21 +40,6 @@ def _money(value: Decimal) -> Decimal:
     with localcontext() as context:
         context.prec = max(28, len(value.as_tuple().digits), value.adjusted() + 3)
         return value.quantize(_PENNY, rounding=ROUND_HALF_UP)
-
-
-def _sum(values: Sequence[Decimal]) -> Decimal:
-    if not values:
-        return _ZERO
-    places = min(int(value.as_tuple().exponent) for value in values)
-    with localcontext() as context:
-        context.prec = max(
-            28,
-            max(value.adjusted() for value in values)
-            - places
-            + len(str(len(values)))
-            + 2,
-        )
-        return sum(values, _ZERO)
 
 
 def _escape(value: str) -> str:

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compare old/new binaries, parser output, or one binary against goldens.
 
-Report comparisons retain all fields except the transaction echo (parse mode
-checks that separately). Historical field aliases are supported only here.
+Compare mode accepts historical aliases and leaves the transaction echo to
+parse mode. Sweep mode checks every field against the current-schema goldens.
 --allow is an explicit diagnostic policy for compare mode, never sweep mode.
 """
 
@@ -20,6 +20,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from cross_validation.adapters import _sum, decode_tool_report
 from cross_validation.models import ValidationError
 from cross_validation.process import ProcessResult, run_process
 
@@ -260,7 +261,9 @@ def view(report: Value) -> View:
                     ("cost", ("allowable_cost", "cost")),
                     ("gain", ("gain_or_loss", "gain")),
                 ):
-                    group[field] = dec(group[field]) + dec(get_first(match, *aliases))
+                    group[field] = _sum(
+                        (dec(group[field]), dec(get_first(match, *aliases)))
+                    )
                 group["legs"] = int(dec(group["legs"])) + 1
                 extras = _extra(
                     match,
@@ -302,13 +305,22 @@ def view(report: Value) -> View:
     }
 
 
-def flatten(value: View, prefix: str = "") -> View:
+def flatten(
+    value: View | list[Value], prefix: str = "", *, index_arrays: bool = False
+) -> View:
     flat: View = {}
-    for key, item in value.items():
+    items = (
+        value.items()
+        if isinstance(value, dict)
+        else ((str(index), item) for index, item in enumerate(value))
+    )
+    for key, item in items:
         escaped = key.replace("~", "~0").replace("/", "~1").replace(".", "~2")
         path = f"{prefix}.{escaped}" if prefix else escaped
         if isinstance(item, dict) and item:
-            flat.update(flatten(item, path))
+            flat.update(flatten(item, path, index_arrays=index_arrays))
+        elif index_arrays and isinstance(item, list) and item:
+            flat.update(flatten(item, path, index_arrays=True))
         else:
             flat[path] = item
     return flat
@@ -335,10 +347,11 @@ def classify(path: str, old: Value, new: Value) -> str:
     return "semantic"
 
 
-def diff_views(old: View, new: View) -> list[Difference]:
+def diff_views(old: View, new: View, *, index_arrays: bool = False) -> list[Difference]:
     """Compare the union of all keys, including unknown and empty structures."""
     result: list[Difference] = []
-    before, after = flatten(old), flatten(new)
+    before = flatten(old, index_arrays=index_arrays)
+    after = flatten(new, index_arrays=index_arrays)
     for path in sorted(before.keys() | after.keys()):
         if path not in before:
             result.append(("semantic", path, "<absent>", after[path]))
@@ -402,10 +415,10 @@ def _output(result: ProcessResult, label: str) -> Value:
         raise ShapeError(f"{label}: {exc}\nstderr:\n{result.stderr}") from exc
 
 
-def report_json(binary: str, fixture: Path) -> Value:
-    return _output(
-        run([binary, "report", str(fixture.resolve()), "--format", "json"]), "report"
-    )
+def current_report(report: Value) -> View:
+    # Compare the validated wire document, not its lossy normalized projection.
+    decode_tool_report(report)
+    return _object(report, "report")
 
 
 def _print_diffs(differences: list[Difference], allowed: Sequence[str] = ()) -> int:
@@ -518,24 +531,30 @@ def mode_sweep(args: argparse.Namespace) -> int:
         notes: list[str] = []
         golden_json = GOLDEN_JSON / f"{fixture.stem}.json"
         golden_plain = GOLDEN_PLAIN / f"{fixture.stem}.txt"
+        result = run([args.old, "report", str(fixture.resolve()), "--format", "json"])
         try:
-            live = view(report_json(args.old, fixture))
-        except (ShapeError, KeyError) as exc:
+            live = current_report(_output(result, "report"))
+        except ShapeError as exc:
             live = None
             notes.append(f"json ERROR {exc}")
+        except ValidationError as exc:
+            live = None
+            notes.append(f"json ERROR report: {exc}\nstderr:\n{result.stderr}")
         try:
-            golden = view(decode_json(golden_json.read_text(encoding="utf-8")))
+            golden = current_report(
+                decode_json(golden_json.read_text(encoding="utf-8"))
+            )
         except (
             OSError,
             UnicodeError,
             ShapeError,
-            KeyError,
+            ValidationError,
             json.JSONDecodeError,
         ) as exc:
             golden = None
             notes.append(f"json golden ERROR {golden_json}: {exc}")
         if live is not None and golden is not None:
-            differences = diff_views(golden, live)
+            differences = diff_views(golden, live, index_arrays=True)
             if differences:
                 notes.append(f"json STALE ({len(differences)} differences)")
                 notes.extend(

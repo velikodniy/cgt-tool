@@ -248,6 +248,19 @@ class ViewTests(unittest.TestCase):
         differences = eq.diff_views(eq.view(before), eq.view(after))
         self.assertEqual([item[0] for item in differences], ["leg-granularity"])
 
+    def test_match_quantity_aggregation_keeps_the_last_split_thirds_digit(self) -> None:
+        fixture = eq.GOLDEN_JSON / "SplitThirds.json"
+        before = eq.decode_json(fixture.read_text(encoding="utf-8"))
+        after = copy.deepcopy(before)
+        object_at(after, "tax_years", 0, "disposals", 0, "matches", 1)["quantity"] = (
+            "1.3333333333333333333333333334"
+        )
+        differences = eq.diff_views(eq.view(before), eq.view(after))
+        self.assertEqual(
+            [difference[:2] for difference in differences],
+            [("semantic", "disposals.2023~124|2024-02-01|ABC.rules.Section104|.qty")],
+        )
+
 
 class ExecutionTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -337,6 +350,58 @@ class ExecutionTests(unittest.TestCase):
             code, output = self.invoke()
             self.assertEqual(code, 1, output)
             self.assertIn(field, output)
+
+    def test_sweep_compares_the_complete_ordered_transaction_echo(self) -> None:
+        original = report()
+        original["transactions"] = [
+            {"date": "2024-01-01", "ticker": "CHECK", "action": "SPLIT", "ratio": "2"},
+            {"date": "2024-01-02", "ticker": "CHECK", "action": "SPLIT", "ratio": "3"},
+        ]
+        (self.json_dir / "Example.json").write_text(
+            json.dumps(original), encoding="utf-8"
+        )
+        self.save_report(original)
+        self.assertEqual(self.invoke()[0], 0)
+
+        changed = copy.deepcopy(original)
+        object_at(changed, "transactions", 0)["ratio"] = "4"
+        self.save_report(changed)
+        code, output = self.invoke()
+        self.assertEqual(code, 1, output)
+        self.assertIn("transactions.0.ratio: 2 -> 4", output)
+
+        reordered = copy.deepcopy(original)
+        transactions = reordered["transactions"]
+        if not isinstance(transactions, list):
+            self.fail("invalid test fixture")
+        transactions.reverse()
+        self.save_report(reordered)
+        code, output = self.invoke()
+        self.assertEqual(code, 1, output)
+        self.assertIn("transactions.0.date: 2024-01-01 -> 2024-01-02", output)
+
+        self.save_report(report())
+        code, output = self.invoke()
+        self.assertEqual(code, 1, output)
+        self.assertIn("transactions.", output)
+
+    def test_sweep_rejects_identical_reports_with_noncurrent_schema(self) -> None:
+        golden = self.json_dir / "Example.json"
+        for field, change in (
+            ("qty", {"qty": "3"}),
+            ("quantity", {"quantity": 3}),
+            ("matches", {"matches": None}),
+        ):
+            with self.subTest(field=field):
+                invalid = report()
+                object_at(invalid, "tax_years", 0, "disposals", 0).update(change)
+                self.save_report(invalid)
+                golden.write_text(json.dumps(invalid), encoding="utf-8")
+                code, output = self.invoke()
+                self.assertEqual(code, 1, output)
+                self.assertIn("json ERROR", output)
+                self.assertIn("json golden ERROR", output)
+                self.assertIn(field, output)
 
     def test_process_capture_retains_exact_bytes_and_decoded_diagnostics(self) -> None:
         result = run_process(
