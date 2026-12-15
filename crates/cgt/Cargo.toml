@@ -4,24 +4,24 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-num-bigint = "0.4.8"
-num-rational = "0.4.2"
-num-traits = "0.2.19"
-pest = "2.9.7"
-pest_derive = "2.9.7"
-pest_consume = "1.1.3"
-rust_decimal = { version = "1.43.0", features = ["serde"] }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
-chrono = { version = "0.4.46", features = ["serde", "clock"] }
-thiserror = "2.0.21"
-schemars = { version = "1.2.3", features = ["rust_decimal1", "chrono04"] }
-toml = "1.2.3"
-iso_currency = "0.7.1"
-hmrc-rates = "0.3.6"
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
+pest = "2.9"
+pest_derive = "2.9"
+pest_consume = "1.1"
+rust_decimal = { version = "1.43", features = ["serde"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde", "clock"] }
+thiserror = "2.0"
+schemars = { version = "1.2", features = ["rust_decimal1", "chrono04"] }
+toml = "1.2"
+iso_currency = "0.7"
+hmrc-rates = "0.3.6" # Require at least the December 2026 monthly rates.
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-rust_decimal_macros = "1.40.0"
+rust_decimal_macros = "1.40"
