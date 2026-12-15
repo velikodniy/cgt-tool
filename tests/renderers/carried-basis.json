@@ -1,0 +1,10 @@
+{
+  "date": "2024-02-02",
+  "ticker": "ABC",
+  "quantity": "3",
+  "gross_proceeds": "6",
+  "proceeds": "6",
+  "matches": [
+    {"rule":"Section104", "quantity":"3", "allowable_cost":"6.03", "gain_or_loss":"-0.03"}
+  ]
+}

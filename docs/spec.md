@@ -143,8 +143,9 @@ A missing currency/month pair produces `MissingFxRate`, with no fallback to anot
 If the required month is published, install a release that includes its rates.
 
 Trades retain their gross totals and fees at the available decimal precision.
-Partial matches receive proportional costs, proceeds, and fees.
-The final allocation receives the complete remainder.
+Partial matches receive exact proportional costs, proceeds, and fees.
+The unallocated cost remains an exact fraction for later disposals and pool adjustments.
+Conversion to decimal match values uses cumulative amounts, so a recurring fraction cannot shift a later half-penny boundary.
 Unit prices are derived for output and do not determine allocation precision.
 
 Each disposal rounds its complete cost and gain once, after summing its precise legs.

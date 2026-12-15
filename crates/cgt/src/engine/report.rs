@@ -72,20 +72,12 @@ pub(crate) fn build(
 fn map_disposal(priced: PricedDisposal) -> Result<Disposal, CgtError> {
     let quantity = priced.quantity.normalize();
     let context = format!("{} on {}", priced.ticker, priced.date);
-    let mut gross_proceeds = Decimal::ZERO;
-    let mut proceeds = Decimal::ZERO;
+    let gross_proceeds = priced.gross_proceeds;
+    let proceeds = priced.net_proceeds;
     let mut cost = Decimal::ZERO;
     let mut gain = Decimal::ZERO;
     let mut legs = Vec::with_capacity(priced.legs.len());
     for leg in &priced.legs {
-        gross_proceeds = checked(
-            gross_proceeds.checked_add(leg.gross_proceeds),
-            format!("gross proceeds for {context}"),
-        )?;
-        proceeds = checked(
-            proceeds.checked_add(leg.net_proceeds),
-            format!("net proceeds for {context}"),
-        )?;
         cost = checked(
             cost.checked_add(leg.allowable_cost),
             format!("allowable cost for {context}"),

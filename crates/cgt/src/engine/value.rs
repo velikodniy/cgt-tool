@@ -10,13 +10,15 @@
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
+use num_rational::BigRational;
 use rust_decimal::Decimal;
 
 use super::normalize::{Event, EventId, EventKind, EventStream, Trade};
 use super::plan::{DisposalPlan, MatchPlan};
-use super::quantity::Quantity;
+use super::quantity::{MatchQuantities, Quantity};
 use crate::error::CgtError;
 use crate::money::checked;
+use crate::money::precision::{decimal, fits, rational};
 
 /// HMRC share matching rule for a priced leg.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +34,9 @@ pub(crate) struct PricedLeg {
     pub(crate) rule: LegRule,
     pub(crate) quantity: Decimal,
     pub(crate) allowable_cost: Decimal,
+    #[cfg(test)]
     pub(crate) gross_proceeds: Decimal,
+    #[cfg(test)]
     pub(crate) net_proceeds: Decimal,
     pub(crate) gain_or_loss: Decimal,
     pub(crate) acquisition_date: Option<NaiveDate>,
@@ -44,6 +48,8 @@ pub(crate) struct PricedDisposal {
     pub(crate) date: NaiveDate,
     pub(crate) ticker: String,
     pub(crate) quantity: Decimal,
+    pub(crate) gross_proceeds: Decimal,
+    pub(crate) net_proceeds: Decimal,
     pub(crate) legs: Vec<PricedLeg>,
 }
 
@@ -65,19 +71,34 @@ pub(crate) struct ValuedReport {
 #[derive(Debug, Clone, Default)]
 struct Pool {
     quantity: Quantity,
-    cost: Decimal,
+    cost: BigRational,
+    // Decimal residue from earlier withdrawals, for the last published leg
+    // only. This is never part of the tax basis.
+    residue: Option<BigRational>,
+    scale: u32,
 }
 
 impl Pool {
-    /// Partial allocations retain the exact unallocated monetary remainder.
-    fn take(&mut self, quantity: &Quantity) -> Result<Decimal, CgtError> {
-        let cost = if *quantity == self.quantity {
-            self.cost
-        } else {
-            quantity.proportion_of(&self.quantity, self.cost)?
-        };
+    fn adjust(&mut self, change: BigRational, scale: u32, operation: &str) -> Result<(), CgtError> {
+        self.cost += change;
+        self.scale = self.scale.max(scale);
+        if !fits(&self.cost) {
+            return Err(CgtError::ArithmeticOverflow {
+                operation: operation.into(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Neither a partial allocation nor its remainder passes through a decimal.
+    fn take(&mut self, quantity: &Quantity) -> Result<BigRational, CgtError> {
+        if *quantity == self.quantity {
+            self.quantity = Quantity::default();
+            return Ok(std::mem::take(&mut self.cost));
+        }
+        let cost = quantity.proportion_of(&self.quantity, &self.cost)?;
         self.quantity.subtract(quantity);
-        self.cost = checked(self.cost.checked_sub(cost), "cost allocation")?;
+        self.cost -= &cost;
         Ok(cost)
     }
 }
@@ -99,8 +120,10 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
                             (
                                 event.id,
                                 Pool {
+                                    residue: None,
                                     quantity: Quantity::from(trade.quantity),
-                                    cost,
+                                    cost: rational(cost),
+                                    scale: cost.scale(),
                                 },
                             )
                         }),
@@ -125,11 +148,12 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
                     // Reinvested distribution raises held cost (TCGA92).
                     match pools.get_mut(&event.ticker) {
                         Some(pool) if pool.quantity.is_positive() => {
-                            pool.cost =
-                                checked(pool.cost.checked_add(*total_value), "accumulation basis")
-                                    .map_err(|error| {
-                                        error.at_transaction(&event.ticker, event.date)
-                                    })?;
+                            pool.adjust(
+                                rational(*total_value),
+                                total_value.scale(),
+                                "accumulation basis",
+                            )
+                            .map_err(|error| error.at_transaction(&event.ticker, event.date))?;
                         }
                         // Crediting a non-held position: error, don't drop it.
                         _ if *total_value > Decimal::ZERO => {
@@ -151,8 +175,13 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
                     let held = pools
                         .get_mut(&event.ticker)
                         .filter(|pool| pool.quantity.is_positive());
-                    let basis = held.as_ref().map_or(Decimal::ZERO, |pool| pool.cost);
-                    if net > basis {
+                    let amount = rational(net);
+                    if held
+                        .as_ref()
+                        .map_or(net > Decimal::ZERO, |pool| amount > pool.cost)
+                    {
+                        let basis =
+                            held.map_or(Ok(Decimal::ZERO), |pool| decimal(&pool.cost, pool.scale))?;
                         return Err(CgtError::CapitalReturnExceedsBasis {
                             ticker: event.ticker.clone(),
                             date: event.date,
@@ -161,8 +190,8 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
                         });
                     }
                     if let Some(pool) = held {
-                        pool.cost = checked(pool.cost.checked_sub(net), "capital return basis")
-                            .map_err(|error| error.at_transaction(&event.ticker, event.date))?; // TCGA92/S122(2)
+                        pool.adjust(-amount, net.scale(), "capital return basis")
+                            .map_err(|error| error.at_transaction(&event.ticker, event.date))?;
                     }
                 }
                 EventKind::Buy(_) => {}
@@ -205,11 +234,8 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
             {
                 let pool = pools.entry(event.ticker.clone()).or_default();
                 pool.quantity.add(&residue.quantity);
-                pool.cost = checked(
-                    pool.cost.checked_add(residue.cost),
-                    "pooled acquisition cost",
-                )
-                .map_err(|error| error.at_transaction(&event.ticker, event.date))?;
+                pool.adjust(residue.cost, residue.scale, "pooled acquisition cost")
+                    .map_err(|error| error.at_transaction(&event.ticker, event.date))?;
             }
         }
     }
@@ -224,7 +250,7 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
             Ok(Holding {
                 ticker,
                 quantity: pool.quantity.decimal()?,
-                total_cost: pool.cost,
+                total_cost: decimal(&pool.cost, pool.scale)?,
             })
         })
         .collect::<Result<_, CgtError>>()?;
@@ -236,20 +262,61 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
     })
 }
 
-/// Allocate exact gross proceeds and fees, preserving each final remainder.
-fn proceeds(
-    quantity: &Quantity,
-    gross: &mut Pool,
-    fees: &mut Pool,
-) -> Result<(Decimal, Decimal), CgtError> {
-    let gross = gross.take(quantity)?;
-    Ok((
-        gross,
-        checked(
-            gross.checked_sub(fees.take(quantity)?),
-            "net disposal proceeds",
-        )?,
-    ))
+/// Project cumulative amounts, not independent fractions. Decimal residue
+/// never feeds back into the pool or the gain calculation.
+#[derive(Default)]
+struct RunningAmount {
+    exact: BigRational,
+    published: BigRational,
+}
+
+impl RunningAmount {
+    fn allocate(
+        &mut self,
+        part: &BigRational,
+        scale: u32,
+        residue: Option<BigRational>,
+    ) -> Result<Decimal, CgtError> {
+        self.exact += part;
+        if !fits(&self.exact) {
+            return Err(CgtError::ArithmeticOverflow {
+                operation: "disposal allocation".into(),
+            });
+        }
+        let pennies = |value: &BigRational| (value * num_bigint::BigInt::from(100)).round();
+        if let Some(residue) = residue {
+            let remaining = decimal(&(part + residue), scale)?;
+            let next = &self.published + rational(remaining);
+            if pennies(&next) == pennies(&self.exact) {
+                self.published = next;
+                return Ok(remaining);
+            }
+        }
+        let mut delta = decimal(&(&self.exact - &self.published), scale)?;
+        let mut next = &self.published + rational(delta);
+        if next != self.exact {
+            // Nearest-decimal conversion can create a spurious half-penny or
+            // put a true tie on the wrong side. Use the adjacent decimal then.
+            let target = pennies(&self.exact);
+            if pennies(&next) != target {
+                delta.rescale(Decimal::MAX_SCALE);
+                let step = Decimal::from_i128_with_scale(
+                    if next < self.exact { 1 } else { -1 },
+                    delta.scale(),
+                );
+                delta =
+                    checked(delta.checked_add(step), "disposal rounding precision")?.normalize();
+                next = &self.published + rational(delta);
+                if pennies(&next) != target {
+                    return Err(CgtError::ArithmeticOverflow {
+                        operation: "disposal rounding precision".into(),
+                    });
+                }
+            }
+        }
+        self.published = next;
+        Ok(delta)
+    }
 }
 
 /// Price every leg of one disposal. The plan's leg quantities drive pricing;
@@ -263,97 +330,112 @@ fn price_disposal(
     buy_costs: &mut HashMap<EventId, Pool>,
 ) -> Result<PricedDisposal, CgtError> {
     let sell_qty = trade.quantity;
-    let mut gross_remaining = Pool {
-        quantity: Quantity::from(sell_qty),
-        cost: trade.gross,
+    let total = Quantity::from(sell_qty);
+    let proceeds = checked(trade.gross.checked_sub(trade.fees), "net disposal proceeds")?;
+    let net = rational(proceeds);
+    let mut quantities = MatchQuantities::default();
+    let mut costs = RunningAmount::default();
+    let mut gains = RunningAmount::default();
+    let leg_count = usize::from(plan.same_day.is_some())
+        + plan.bed_and_breakfast.len()
+        + usize::from(plan.section_104.is_some());
+    let mut legs = Vec::with_capacity(leg_count);
+    let missing = || CgtError::NoPriorAcquisitions {
+        ticker: sell.ticker.clone(),
+        date: sell.date,
+        attempted: sell_qty,
     };
-    let mut fees_remaining = Pool {
-        quantity: Quantity::from(sell_qty),
-        cost: trade.fees,
+    let mut price = |rule,
+                     acquisition_date,
+                     balance: &mut Pool,
+                     bought: &Quantity,
+                     sold: &Quantity|
+     -> Result<(), CgtError> {
+        let quantity = quantities.next(sold)?;
+        let scale = if *bought == balance.quantity {
+            balance.scale
+        } else {
+            0
+        };
+        let cost = balance.take(bought)?;
+        let part = sold.proportion_of(&total, &net)?;
+        let gain = &part - &cost;
+        let residue = if balance.quantity.is_zero() {
+            balance.residue.take()
+        } else {
+            None
+        };
+        let allowable_cost = costs.allocate(&cost, scale, residue)?;
+        // Retain the balance's decimal scale on a full withdrawal. Partial
+        // amounts have their own precision; the final leg takes the remainder.
+        if balance.quantity.is_zero() {
+            balance.scale = allowable_cost.scale();
+        } else {
+            let remainder = cost - rational(allowable_cost);
+            if !num_traits::Zero::is_zero(&remainder) {
+                *balance.residue.get_or_insert_with(BigRational::default) += remainder;
+            }
+        }
+        let sale_scale = if legs.len() + 1 == leg_count {
+            proceeds.scale()
+        } else {
+            0
+        };
+        legs.push(PricedLeg {
+            rule,
+            acquisition_date,
+            quantity,
+            allowable_cost,
+            gain_or_loss: gains.allocate(&gain, scale.max(sale_scale), None)?,
+            #[cfg(test)]
+            gross_proceeds: decimal(&sold.proportion_of(&total, &rational(trade.gross))?, 0)?,
+            #[cfg(test)]
+            net_proceeds: decimal(&part, 0)?,
+        });
+        Ok(())
     };
-    let mut quantities = super::quantity::MatchQuantities::default();
-    let mut legs: Vec<PricedLeg> = Vec::new();
 
     // 1. Same Day (TCGA92/S105(1)): allocate the merged acquisition cost.
     if let Some(leg) = &plan.same_day {
-        let balance = buy_costs
-            .get_mut(&leg.buy)
-            .ok_or_else(|| CgtError::NoPriorAcquisitions {
-                ticker: sell.ticker.clone(),
-                date: sell.date,
-                attempted: sell_qty,
-            })?;
-        let quantity = quantities.next(&leg.quantity)?;
-        let cost = balance.take(&leg.quantity)?;
-        let (gross, net) = proceeds(&leg.quantity, &mut gross_remaining, &mut fees_remaining)?;
-        legs.push(PricedLeg {
-            rule: LegRule::SameDay,
-            quantity,
-            allowable_cost: cost,
-            gross_proceeds: gross,
-            net_proceeds: net,
-            gain_or_loss: checked(net.checked_sub(cost), "disposal gain or loss")?,
-            acquisition_date: Some(sell.date),
-        });
+        price(
+            LegRule::SameDay,
+            Some(sell.date),
+            buy_costs.get_mut(&leg.buy).ok_or_else(missing)?,
+            &leg.quantity,
+            &leg.quantity,
+        )?;
     }
 
     // 2. Bed & Breakfast (TCGA92/S106A): price off the raw merged target buy.
     //    A B&B-consumed share is never held at a later corporate action, so no
     //    cost offset applies here.
     for bnb in &plan.bed_and_breakfast {
-        let balance = buy_costs
-            .get_mut(&bnb.buy)
-            .ok_or_else(|| CgtError::NoPriorAcquisitions {
-                ticker: sell.ticker.clone(),
-                date: sell.date,
-                attempted: sell_qty,
-            })?;
-        let cost = balance.take(&bnb.quantity_at_buy_scale)?;
-        let quantity = quantities.next(&bnb.quantity_at_sell_scale)?;
-        let (gross, net) = proceeds(
+        price(
+            LegRule::BedAndBreakfast,
+            Some(bnb.acquisition_date),
+            buy_costs.get_mut(&bnb.buy).ok_or_else(missing)?,
+            &bnb.quantity_at_buy_scale,
             &bnb.quantity_at_sell_scale,
-            &mut gross_remaining,
-            &mut fees_remaining,
         )?;
-        legs.push(PricedLeg {
-            rule: LegRule::BedAndBreakfast,
-            quantity,
-            allowable_cost: cost,
-            gross_proceeds: gross,
-            net_proceeds: net,
-            gain_or_loss: checked(net.checked_sub(cost), "disposal gain or loss")?,
-            acquisition_date: Some(bnb.acquisition_date),
-        });
     }
 
     // 3. Section 104: allocate the pool cost at this date.
     if let Some(leg) = &plan.section_104 {
-        let pool =
-            pools
-                .get_mut(sell.ticker.as_str())
-                .ok_or_else(|| CgtError::NoPriorAcquisitions {
-                    ticker: sell.ticker.clone(),
-                    date: sell.date,
-                    attempted: sell_qty,
-                })?;
-        let quantity = quantities.next(&leg.quantity)?;
-        let cost = pool.take(&leg.quantity)?;
-        let (gross, net) = proceeds(&leg.quantity, &mut gross_remaining, &mut fees_remaining)?;
-        legs.push(PricedLeg {
-            rule: LegRule::Section104,
-            quantity,
-            allowable_cost: cost,
-            gross_proceeds: gross,
-            net_proceeds: net,
-            gain_or_loss: checked(net.checked_sub(cost), "disposal gain or loss")?,
-            acquisition_date: None,
-        });
+        price(
+            LegRule::Section104,
+            None,
+            pools.get_mut(&sell.ticker).ok_or_else(missing)?,
+            &leg.quantity,
+            &leg.quantity,
+        )?;
     }
 
     Ok(PricedDisposal {
         date: sell.date,
         ticker: sell.ticker.clone(),
         quantity: sell_qty,
+        gross_proceeds: trade.gross,
+        net_proceeds: proceeds,
         legs,
     })
 }

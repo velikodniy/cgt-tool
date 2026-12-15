@@ -1,5 +1,6 @@
 mod amount;
 mod fx;
+pub(crate) mod precision;
 
 pub use amount::{CurrencyAmount, FxConversionError};
 pub use fx::FxRates;

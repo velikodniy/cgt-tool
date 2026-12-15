@@ -11,6 +11,7 @@ use crate::format::{
 };
 use crate::model::Operation;
 use crate::money::exact_add;
+use crate::money::precision::MoneySum;
 use crate::report::{Disposal, MatchRule, TaxReport, TaxYearSummary};
 
 /// A complete, immutable display document. Construct it with [`prepare`].
@@ -202,26 +203,16 @@ fn arithmetic(
 // Public reports can be constructed without the engine's arithmetic preflight.
 // Establish the range and precision before using the shared rounding operations.
 fn preflight(disposal: &Disposal) -> Result<(), DisplayError> {
+    let mut costs = MoneySum::default();
+    let mut gains = MoneySum::default();
     let mut cost = Decimal::ZERO;
     let mut gain = Decimal::ZERO;
     for leg in &disposal.legs {
-        let next_cost = arithmetic(
-            exact_add(cost, leg.allowable_cost),
-            disposal,
-            "matched cost",
-        )?;
-        let next_gain = arithmetic(
-            exact_add(gain, leg.gain_or_loss),
-            disposal,
-            "matched result",
-        )?;
+        let next_cost = arithmetic(costs.add(leg.allowable_cost), disposal, "matched cost")?;
+        let next_gain = arithmetic(gains.add(leg.gain_or_loss), disposal, "matched result")?;
+        arithmetic(exact_sub(next_cost, cost), disposal, "displayed match cost")?;
         arithmetic(
-            exact_sub(round_money(next_cost), round_money(cost)),
-            disposal,
-            "displayed match cost",
-        )?;
-        arithmetic(
-            exact_sub(round_money(next_gain), round_money(gain)),
+            exact_sub(next_gain, gain),
             disposal,
             "displayed match result",
         )?;
@@ -229,12 +220,12 @@ fn preflight(disposal: &Disposal) -> Result<(), DisplayError> {
         gain = next_gain;
     }
     let independent = arithmetic(
-        exact_sub(round_money(disposal.proceeds), round_money(cost)),
+        exact_sub(round_money(disposal.proceeds), cost),
         disposal,
         "net proceeds less cost",
     )?;
     arithmetic(
-        exact_sub(round_money(gain), independent),
+        exact_sub(gain, independent),
         disposal,
         "rounding adjustment",
     )?;
