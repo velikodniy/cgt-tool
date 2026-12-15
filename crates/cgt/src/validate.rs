@@ -10,9 +10,28 @@ use serde::Serialize;
 use serde::ser::SerializeStruct;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::{Hash, Hasher};
+
+// Compare borrowed tickers by their ASCII identity without copying map keys.
+#[derive(Eq)]
+struct TickerKey<'a>(&'a str);
+
+impl PartialEq for TickerKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(other.0)
+    }
+}
+
+impl Hash for TickerKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.len().hash(state);
+        for byte in self.0.bytes() {
+            byte.to_ascii_uppercase().hash(state);
+        }
+    }
+}
 
 /// Result of validating a transaction list.
-///
 /// Serializes with an additional `is_valid` field derived from [`Self::is_valid`].
 #[derive(Debug, Clone, Default)]
 pub struct ValidationResult {
@@ -201,11 +220,11 @@ pub(crate) fn transaction_errors(transaction: &Transaction) -> Vec<ValidationErr
 /// Errors prevent calculation. Warnings retain the source location.
 pub fn validate(transactions: &[Transaction]) -> ValidationResult {
     let mut result = ValidationResult::default();
-    let mut first_buy: HashMap<&str, NaiveDate> = HashMap::new();
+    let mut first_buy: HashMap<TickerKey<'_>, NaiveDate> = HashMap::new();
     for transaction in transactions {
         if matches!(transaction.operation, Operation::Buy { .. }) {
             first_buy
-                .entry(transaction.ticker.as_str())
+                .entry(TickerKey(&transaction.ticker))
                 .and_modify(|date| *date = (*date).min(transaction.date))
                 .or_insert(transaction.date);
         }
@@ -213,7 +232,7 @@ pub fn validate(transactions: &[Transaction]) -> ValidationResult {
     for transaction in transactions {
         result.errors.extend(transaction_errors(transaction));
         if matches!(transaction.operation, Operation::Sell { .. }) {
-            let message = match first_buy.get(transaction.ticker.as_str()) {
+            let message = match first_buy.get(&TickerKey(&transaction.ticker)) {
                 Some(first_buy_date) if transaction.date < *first_buy_date => Some(format!(
                     "SELL before first BUY (first buy: {first_buy_date})"
                 )),
@@ -243,19 +262,19 @@ pub fn validate(transactions: &[Transaction]) -> ValidationResult {
 /// CAPRETURN, and DIVIDEND only adjust cost or income (not the share count),
 /// so they commute with a split and are not flagged.
 fn check_reorganisation_collisions(result: &mut ValidationResult, transactions: &[Transaction]) {
-    let mut reorg_dates: HashSet<(NaiveDate, &str)> = HashSet::new();
+    let mut reorg_dates = HashSet::new();
     for tx in transactions {
         if matches!(
             tx.operation,
             Operation::Split { .. } | Operation::Unsplit { .. }
         ) {
-            reorg_dates.insert((tx.date, tx.ticker.as_str()));
+            reorg_dates.insert((tx.date, TickerKey(&tx.ticker)));
         }
     }
 
     for tx in transactions {
         if matches!(tx.operation, Operation::Buy { .. } | Operation::Sell { .. })
-            && reorg_dates.contains(&(tx.date, tx.ticker.as_str()))
+            && reorg_dates.contains(&(tx.date, TickerKey(&tx.ticker)))
         {
             result.errors.push(ValidationError {
                 line: tx.line,

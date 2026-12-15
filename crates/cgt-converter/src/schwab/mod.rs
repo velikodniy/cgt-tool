@@ -12,6 +12,20 @@ use std::collections::{BTreeMap, HashSet};
 
 pub use awards::{AwardLookup, AwardsData};
 
+fn normalize_symbol(mut symbol: String) -> Result<String, ConvertError> {
+    // Schwab pads fields with horizontal whitespace. Line breaks remain invalid.
+    let padding = [' ', '\t'];
+    symbol.truncate(symbol.trim_end_matches(padding).len());
+    symbol.drain(..symbol.len() - symbol.trim_start_matches(padding).len());
+    if cgt::model::normalize_ticker(&mut symbol) {
+        Ok(symbol)
+    } else {
+        Err(ConvertError::InvalidTransaction(format!(
+            "Invalid ticker symbol: {symbol}"
+        )))
+    }
+}
+
 /// Parse a Schwab dollar amount string: strips `$`, commas, handles empty/placeholder values.
 pub(crate) fn parse_dollar_amount(s: &str) -> Result<Option<Decimal>, ConvertError> {
     let trimmed = s.trim();

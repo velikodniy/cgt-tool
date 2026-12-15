@@ -263,7 +263,7 @@ fn unmatched_tax_credit_is_rejected() {
 
 #[test]
 fn broker_symbols_round_trip_through_the_dsl() -> Result<(), Box<dyn std::error::Error>> {
-    for symbol in ["BRK/B", "BRK.B", "FOO-B", "FOO_B"] {
+    for symbol in ["BRK/B", "BRK.B", "FOO-B", "FOO_B", " FOO", "FOO\t"] {
         let output = SchwabConverter.convert(&SchwabInput {
             transactions_json: json!({"BrokerageTransactions":[{
                 "Date":"07/15/2023", "Action":"Buy", "Symbol":symbol, "Quantity":"1", "Price":"100"
@@ -273,7 +273,7 @@ fn broker_symbols_round_trip_through_the_dsl() -> Result<(), Box<dyn std::error:
         })?;
         let transactions = cgt::dsl::parse(&output.cgt_content)?;
         assert_eq!(transactions.len(), 1);
-        assert_eq!(transactions[0].ticker, symbol);
+        assert_eq!(transactions[0].ticker, symbol.trim());
         assert_eq!(
             cgt::dsl::parse(&cgt::dsl::serialize(&transactions))?,
             transactions
@@ -298,7 +298,7 @@ fn unsupported_descriptions_cannot_create_transactions() -> Result<(), Box<dyn s
 
 #[test]
 fn invalid_symbols_fail_during_conversion() {
-    for symbol in ["BRK B", "FOO#", "FOO\nBAR", ".FOO"] {
+    for symbol in ["BRK B", "FOO#", "FOO\nBAR", ".FOO", "\nFOO", "ß"] {
         let output = SchwabConverter.convert(&SchwabInput {
             transactions_json: json!({"BrokerageTransactions":[{
                 "Date":"07/15/2023", "Action":"Buy", "Symbol":symbol, "Quantity":"1", "Price":"100"
@@ -309,6 +309,74 @@ fn invalid_symbols_fail_during_conversion() {
         assert!(matches!(
             output,
             Err(cgt_converter::ConvertError::InvalidTransaction(_))
+        ));
+    }
+}
+
+#[test]
+fn broker_ticker_identity_applies_before_reconciliation() -> Result<(), Box<dyn std::error::Error>>
+{
+    let output = SchwabConverter.convert(&SchwabInput {
+        transactions_json: json!({"BrokerageTransactions": [
+            {"Date":"01/17/2024","Action":"Stock Plan Activity","Symbol":"brk/b","Quantity":"100"},
+            {"Date":"01/18/2024","Action":"Cash Dividend","Symbol":"BRK/b","Amount":"30"},
+            {"Date":"01/18/2024","Action":"Cash Dividend","Symbol":"Brk/B","Amount":"-10"},
+            {"Date":"01/18/2024","Action":"NRA Withholding","Symbol":"brk/b","Amount":"-5"},
+            {"Date":"01/18/2024","Action":"NRA Tax Adj","Symbol":"BRk/B","Amount":"1"},
+            {"Date":"01/18/2024","Action":"Cash Dividend","Symbol":"brk.b","Amount":"8"},
+            {"Date":"01/19/2024","Action":"Sell","Symbol":"brk/B","Quantity":"4","Price":"10"},
+            {"Date":"01/19/2024","Action":"Cancel Sell","Symbol":"Brk/b","Quantity":"4","Price":"10"}
+        ]})
+        .to_string(),
+        awards_json: Some(
+            json!({"Transactions":[
+                {"Date":"01/17/2024","Action":"Deposit","Symbol":" BrK/B ","Quantity":"100",
+                 "TransactionDetails":[{"Details":{"VestDate":"01/15/2024","VestFairMarketValue":"10"}}]}
+            ]})
+            .to_string(),
+        ),
+    })?;
+    assert!(output.warnings.is_empty());
+    assert!(output.cgt_content.contains("2024-01-15 BUY BRK/B"));
+    assert_eq!(
+        cgt::dsl::parse(&output.cgt_content)?,
+        cgt::dsl::parse(
+            "2024-01-15 BUY BRK/B 100 @ 10 USD\n\
+             2024-01-18 DIVIDEND BRK/B TOTAL 20 USD TAX 4 USD\n\
+             2024-01-18 DIVIDEND BRK.B TOTAL 8 USD"
+        )?
+    );
+    Ok(())
+}
+
+#[test]
+fn broker_ticker_identity_rejects_unicode_in_awards_and_withholding() {
+    let award = SchwabInput {
+        transactions_json: json!({"BrokerageTransactions": [
+            {"Date":"01/17/2024","Action":"Stock Plan Activity","Symbol":"SS","Quantity":"100"}
+        ]})
+        .to_string(),
+        awards_json: Some(
+            json!({"Transactions":[
+                {"Date":"01/17/2024","Action":"Deposit","Symbol":"ß","Quantity":"100",
+                 "TransactionDetails":[{"Details":{"FairMarketValuePrice":"10"}}]}
+            ]})
+            .to_string(),
+        ),
+    };
+    let withholding = SchwabInput {
+        transactions_json: json!({"BrokerageTransactions": [
+            {"Date":"01/17/2024","Action":"Cash Dividend","Symbol":"SS","Amount":"100"},
+            {"Date":"01/17/2024","Action":"NRA Withholding","Symbol":"ß","Amount":"-5"}
+        ]})
+        .to_string(),
+        awards_json: None,
+    };
+    for input in [award, withholding] {
+        assert!(matches!(
+            SchwabConverter.convert(&input),
+            Err(cgt_converter::ConvertError::InvalidTransaction(error))
+                if error.contains("Invalid ticker symbol")
         ));
     }
 }

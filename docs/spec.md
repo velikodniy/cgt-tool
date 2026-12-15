@@ -32,8 +32,9 @@ A `#` starts a comment, including after transaction data.
 
 Tickers start with an ASCII letter or digit.
 Later characters can also include `.`, `/`, `-`, and `_`.
-The parser converts letters to uppercase and preserves punctuation, so `BRK/B` and `BRK.B` identify separate assets.
-The converter uses the same symbol rules.
+All inputs validate the original ticker before converting ASCII letters to uppercase.
+Validation, calculation, and broker reconciliation use that uppercase identity.
+Punctuation is unchanged, so `BRK/B` and `BRK.B` identify separate assets.
 
 `cgt-tool parse --schema` returns the JSON schema for input transactions.
 This schema describes transactions, not the report JSON.
@@ -234,7 +235,7 @@ It is not a snapshot at the selected tax-year end.
 JSON can include fully depleted pools with zero quantity.
 It does not store a separate average cost.
 
-The transaction records retain original currency amounts and input order.
+The transaction records retain original currency amounts and input order and use uppercase ticker identities.
 GBP calculations appear in the disposal and annual fields.
 The tool does not classify assets into SA108 categories or produce a complete tax return.
 In particular, `total_allowable_cost` excludes sale expenses required in the [SA108 cost total](tax-rules.md#sa108-reporting).

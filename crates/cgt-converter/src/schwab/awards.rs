@@ -47,7 +47,7 @@ struct Deposit {
 impl AwardsData {
     fn candidates(&self, symbol: &str) -> &[Award] {
         self.by_symbol
-            .get(&symbol.to_uppercase())
+            .get(symbol)
             .map(Vec::as_slice)
             .unwrap_or_default()
     }
@@ -122,7 +122,7 @@ impl AwardsData {
     /// When entries share a vest date, the last export entry wins.
     /// Conversion uses deposit reconciliation instead of this legacy lookup.
     pub fn get_fmv(&self, date: &NaiveDate, symbol: &str) -> Result<AwardLookup, ConvertError> {
-        self.candidates(symbol)
+        self.candidates(&symbol.to_ascii_uppercase())
             .iter()
             .rev()
             .flat_map(|award| award.values.iter().rev().map(|value| &value.lookup))
@@ -294,7 +294,6 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
                 award.symbol, award.date, action_label
             )));
         }
-        let symbol_upper = award.symbol.trim().to_uppercase();
         let quantity = award
             .quantity
             .as_deref()
@@ -328,7 +327,8 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
             vest_values
         };
         if deposit.is_some() || !values.is_empty() {
-            by_symbol.entry(symbol_upper).or_default().push(Award {
+            let symbol = super::normalize_symbol(award.symbol)?;
+            by_symbol.entry(symbol).or_default().push(Award {
                 id,
                 values,
                 deposit,

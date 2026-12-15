@@ -30,10 +30,11 @@ impl CgtParser {
     }
 
     fn ticker(input: Node) -> ParseResult<String> {
-        if !crate::model::is_valid_ticker(input.as_str()) {
+        let mut ticker = input.as_str().to_owned();
+        if !crate::model::normalize_ticker(&mut ticker) {
             return Err(input.error("Invalid ticker symbol"));
         }
-        Ok(input.as_str().to_uppercase())
+        Ok(ticker)
     }
 
     fn quantity(input: Node) -> ParseResult<Decimal> {

@@ -42,16 +42,14 @@ pub fn calculate(
             validation.errors,
         )));
     }
-    let stream = engine::normalize::normalize(transactions, fx_rates)?;
+    let mut transactions = transactions.to_vec();
+    for transaction in &mut transactions {
+        transaction.ticker.make_ascii_uppercase();
+    }
+    let stream = engine::normalize::normalize(&transactions, fx_rates)?;
     let plan = engine::plan::plan(&stream)?;
     let valued = engine::value::value(&stream, &plan)?;
-    engine::report::build(
-        &stream,
-        valued,
-        tax_year_start,
-        config,
-        Some(transactions.to_vec()),
-    )
+    engine::report::build(&stream, valued, tax_year_start, config, Some(transactions))
 }
 
 #[cfg(test)]

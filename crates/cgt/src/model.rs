@@ -23,6 +23,16 @@ pub fn is_valid_ticker(ticker: &str) -> bool {
         })
 }
 
+/// Convert a valid ticker to its uppercase ASCII identity in place.
+/// If the ticker is invalid, return `false` and leave it unchanged.
+pub fn normalize_ticker(ticker: &mut str) -> bool {
+    if !is_valid_ticker(ticker) {
+        return false;
+    }
+    ticker.make_ascii_uppercase();
+    true
+}
+
 /// Deserialize Operation with case-insensitive action names.
 fn deserialize_operation_value(
     mut value: serde_json::Value,
@@ -214,9 +224,9 @@ impl<'de> Deserialize<'de> for Transaction {
         let operation: Operation<CurrencyAmount> =
             deserialize_operation_value(raw.operation).map_err(serde::de::Error::custom)?;
 
-        let transaction = Transaction {
+        let mut transaction = Transaction {
             date: raw.date,
-            ticker: raw.ticker.to_uppercase(),
+            ticker: raw.ticker,
             operation,
             line: None,
         };
@@ -226,6 +236,7 @@ impl<'de> Deserialize<'de> for Transaction {
         {
             return Err(serde::de::Error::custom(error));
         }
+        transaction.ticker.make_ascii_uppercase();
         Ok(transaction)
     }
 }

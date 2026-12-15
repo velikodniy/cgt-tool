@@ -249,7 +249,7 @@ fn parse_stock_split(value: &Value) -> Result<SchwabStockSplit, ConvertError> {
 fn parse_nra_tax(value: &Value) -> Result<SchwabNraTax, ConvertError> {
     let date_raw = get_required_string(value, KEY_DATE, KEY_DATE)?;
     let date = parse_date(date_raw)?;
-    let symbol = get_optional_string(value, KEY_SYMBOL).map(str::to_string);
+    let symbol = parse_symbol(value)?;
     let amount =
         parse_required_decimal_field(SchwabAction::NraWithholding, value, KEY_AMOUNT, "amount")?;
 
@@ -262,15 +262,22 @@ fn parse_nra_tax(value: &Value) -> Result<SchwabNraTax, ConvertError> {
 
 fn parse_common_fields(value: &Value) -> Result<CommonFields, ConvertError> {
     let date_raw = get_required_string(value, KEY_DATE, KEY_DATE)?;
-    let symbol = get_required_string(value, KEY_SYMBOL, KEY_SYMBOL)?.to_string();
-    if !cgt::model::is_valid_ticker(&symbol) {
-        return Err(ConvertError::InvalidTransaction(format!(
-            "Invalid ticker symbol: {symbol}"
-        )));
-    }
+    let symbol = parse_symbol(value)?
+        .ok_or_else(|| ConvertError::InvalidTransaction("Missing Symbol".to_string()))?;
     let date = parse_date(date_raw)?;
 
     Ok(CommonFields { date, symbol })
+}
+
+fn parse_symbol(value: &Value) -> Result<Option<String>, ConvertError> {
+    match value.get(KEY_SYMBOL) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(symbol)) if symbol.trim().is_empty() => Ok(None),
+        Some(Value::String(symbol)) => super::normalize_symbol(symbol.clone()).map(Some),
+        Some(_) => Err(ConvertError::InvalidTransaction(
+            "Symbol must be a string".to_string(),
+        )),
+    }
 }
 
 fn parse_raw_transaction(value: &Value) -> SchwabRawTransaction {
