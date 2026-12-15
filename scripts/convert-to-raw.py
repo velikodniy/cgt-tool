@@ -1,67 +1,40 @@
 #!/usr/bin/env python3
-"""
-Convert cgt-tool DSL (.cgt) to KapJI/capital-gains-calculator RAW CSV format.
+"""Convert cgt-tool DSL to seven-column RAW CSV without losing capital semantics."""
 
-RAW format (CSV): date,action,symbol,quantity,price,fees,currency
-Where:
-  - date: YYYY-MM-DD
-  - action: BUY or SELL
-  - symbol: ticker/ISIN
-  - quantity: number of shares
-  - price: price per share
-  - fees: transaction fees
-  - currency: ISO currency code
-
-Usage: python convert-to-raw.py input.cgt > output.csv
-"""
-
+import argparse
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
-from cgt_parse import run_parse
+from cross_validation.conversion import render_raw
+from cross_validation.models import ValidationError
+from cross_validation.process import resolve_cgt_tool
+from cross_validation.transactions import parse_transactions
 
 
-def convert_to_raw(input_path: Path) -> list[str]:
-    """Convert a .cgt file to RAW CSV format lines."""
-    transactions = run_parse(input_path)
-    lines = []
-
-    for tx in transactions:
-        if tx["action"] not in ("BUY", "SELL"):
-            continue
-
-        csv_line = (
-            f"{tx['date']},"
-            f"{tx['action']},"
-            f"{tx['ticker']},"
-            f"{tx['amount']},"
-            f"{tx['price']['amount']},"
-            f"{tx['fees']['amount']},"
-            f"{tx['price']['currency']}"
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path, help="cgt-tool DSL input file")
+    args = parser.parse_args(argv)
+    try:
+        input_path = args.input.resolve()
+        command = resolve_cgt_tool()
+        result = render_raw(parse_transactions(input_path, command))
+    except (ValidationError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    for issue in result.issues:
+        label = "Unsupported" if issue.fatal else "Omitted"
+        print(
+            f"{label}: transaction {issue.index} {issue.action} "
+            f"[{issue.group}]: {issue.reason}",
+            file=sys.stderr,
         )
-        lines.append(csv_line)
-
-    return lines
-
-
-def main():
-    if len(sys.argv) < 2:
-        print("Usage: python convert-to-raw.py input.cgt", file=sys.stderr)
-        sys.exit(1)
-
-    input_path = Path(sys.argv[1])
-    if not input_path.exists():
-        print(f"Error: File not found: {input_path}", file=sys.stderr)
-        sys.exit(1)
-
-    lines = convert_to_raw(input_path)
-    # Sort by (date, action) with BUY before SELL on the same day.
-    # cgt-calc processes transactions sequentially and requires shares
-    # to exist before selling, so BUY must come first within a day.
-    lines.sort(key=lambda l: (l.split(",")[0], 0 if l.split(",")[1] == "BUY" else 1))
-    for line in lines:
-        print(line)
+    if not result.supported:
+        return 1
+    sys.stdout.write(result.text)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

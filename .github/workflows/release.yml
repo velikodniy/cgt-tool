@@ -30,10 +30,18 @@ jobs:
   test:
     name: Test
     uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
+  cross-validation:
+    name: Validate pinned calculators
+    uses: ./.github/workflows/cross-validate.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
   build:
     name: Build Artifacts
     needs:
       - test
+      - cross-validation
     strategy:
       matrix:
         include:
@@ -82,6 +90,7 @@ jobs:
             artifacts/${{ matrix.asset_name }}.sha256
   build-wasm:
     name: Build WASM
+    needs: [test, cross-validation]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -151,11 +160,17 @@ jobs:
             echo "has-annotation=false" >> $GITHUB_OUTPUT
             echo "title=$RELEASE_TAG" >> $GITHUB_OUTPUT
           fi
-      - name: Download all artifacts
+      - name: Download native artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: binaries-*
           path: artifacts/
           merge-multiple: true
+      - name: Download WASM artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-package
+          path: artifacts/
       - name: Create GitHub Release (with annotation)
         if: steps.tag-message.outputs.has-annotation == 'true' && inputs.body == ''
         uses: softprops/action-gh-release@v3

@@ -110,17 +110,63 @@ Never remove or modify tests without proving that their expectations are incorre
 Derive each changed numerical expectation independently from its source transactions and the applicable tax rules.
 A passing suite proves agreement with its expectations, not their independent correctness.
 
-[`scripts/cross-validate.py`](../scripts/cross-validate.py) compares annual gains and losses with `cgtcalc` and `cgt-calc`.
-Unexpected execution errors or incomplete summaries fail the run.
-Unsupported inputs appear as explicit skips, and two documented corporate-action differences appear as known results.
-By default, at least one `cgtcalc` comparison must complete.
-`CGT_REQUIRE_CGTCALC=0` permits `cgt-calc` alone, but still requires a completed comparison.
+[`scripts/cross-validate.py`](../scripts/cross-validate.py) compares disposal money,
+matching quantities and acquisition dates, annual totals, final holdings, and supported
+cash income against pinned `cgt-calc` and `cgtcalc` adapters.
+The function-oriented [`cross_validation`](../scripts/cross_validation/) package
+separates typed schemas, captured processes, conversions, oracle translation,
+comparison policy, generation, and reporting. The harness itself uses only the
+Python standard library; oracle and quality-tool dependencies are locked separately.
 
-The tolerance is £1 per tax year.
-For `cgtcalc` whole-pound output, the tolerance adds £0.50 per disposal, with a total cap of £5.
-Zero-quantity accumulation is omitted from external input because it has no effect.
+Money is compared exactly after whole-disposal penny rounding, with no error
+allowance. Quantities are exact. Subpenny holding-cost differences remain visible as
+`precision_only`; individual displayed-leg money is not an independent oracle field.
+Exemptions and taxable gain are checked internally; external allowance and
+carried-loss policies are explicitly listed as unavailable `tax_policy` comparisons.
+Missing fields, missing years, malformed results, execution failures, and identity
+drift fail closed. One calculator agreeing cannot override another disagreeing.
 
-`CGT_TOOL_BIN` selects the binary under test.
-Without it, the script selects the newest local debug or release binary, with Cargo as a fallback.
-It does not select an installed `cgt-tool` from `PATH`.
-The [cross-validation workflow](../.github/workflows/cross-validate.yml) defines dependencies and setup commands.
+Every capability gap and discrepancy appears in text and JSON. An explicitly
+unsupported history is not a completed comparison. Each selected oracle must
+complete substantive checks; incomplete coverage is labeled `PASS WITH COVERAGE GAPS`.
+The only accepted discrepancies are exact, reviewed entries in
+[`expected-discrepancies.json`](../tests/reference/expected-discrepancies.json),
+bound to input hash, oracle revision, field, kind, and both values. Changed or
+disappeared selected expectations fail. There are no basename or feature exemptions.
+
+Seeded generated histories combine random valid trades with sixteen matching,
+tax-year, rounding, income, corporate-action, and FX boundary families. Independent
+input/report invariants, input permutation, and bijective ticker renaming also
+check fixtures and generated histories. Generated files stay outside golden fixtures.
+FX validation uses the committed monthly snapshot and provenance in
+[`tests/reference/`](../tests/reference/); calculations cannot fetch live rates.
+
+Runs retain complete JSON results and content-addressed replay bundles beneath
+`target/validation` by default. Bundles contain financial inputs: keep local-user
+artifacts private. CI inputs are repository fixtures and generated histories only.
+Use `--replay <bundle-directory>` to rerun saved bytes without regeneration.
+Replay restores the saved oracle selection before executable discovery, so a
+Python-only bundle does not require Swift. Each result record preserves its own
+selected pinned identities and resolved Swift bridge path; validating identical
+input with another configuration cannot change an earlier record's replay.
+Printed replay commands quote paths and select that record explicitly.
+
+`CGT_TOOL_BIN` selects the binary under test. Otherwise, the newest repository-local
+debug/release binary is selected, with a Cargo build fallback resolved before
+isolating calculation HOME and working directories. `CGT_SWIFT_ORACLE_BIN` or
+`--swift-oracle` selects a bridge whose reported pinned identity is still verified.
+`--oracles cgt-calc` explicitly selects only Python; both oracles are required by default.
+The [cross-validation workflow](../.github/workflows/cross-validate.yml) contains
+the pinned build, smoke, generated-history, and artifact commands.
+PR/main/release validation uses seeds 2119 and 51560 with 32 cases each; weekly
+validation adds the run ID as a seed and uses 256 cases per seed. Failed runs retain
+findings and replay artifacts for 14 days. Ordinary Python quality/unit jobs need
+neither installed oracle nor Swift. Both native and WASM release builds depend on
+cross-validation of the selected release ref; diagnostic artifacts are excluded
+from release downloads.
+
+[`equivalence.py`](../scripts/equivalence.py) separately compares old/new binaries
+or sweeps checked-in JSON/plain goldens. Sweeps compare complete numeric/structural
+keys and actual plain-output bytes, failing on any mismatch or missing evidence.
+Historical field aliases and explicit diagnostic `--allow` buckets apply only to
+old/new comparisons, never to external-oracle validation.

@@ -9,6 +9,12 @@ on:
       - main
   # Make this workflow reusable
   workflow_call:
+    inputs:
+      ref:
+        description: Exact source ref to test
+        type: string
+        required: false
+        default: ''
   # Manual trigger
   workflow_dispatch:
 
@@ -19,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           components: rustfmt, clippy
@@ -30,6 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: actions-rust-lang/setup-rust-toolchain@v1
       - uses: Swatinem/rust-cache@v2
       - name: Run tests
@@ -39,17 +49,40 @@ jobs:
           node-version: '22'
       - name: Test web interface
         run: node --test web/*.test.mjs
+  python-quality:
+    name: Python quality and offline tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Test comparison scripts
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install locked quality tools
+        run: uv sync --locked --group dev
+      - name: Ruff
+        run: |
+          uv run --locked --group dev ruff check scripts
+          uv run --locked --group dev ruff format --check scripts
+      - name: Strict Mypy
+        run: uv run --locked --group dev mypy
+      - name: Offline unit tests
+        env:
+          UV_OFFLINE: 'true'
+        run: uv run --locked --group dev python -m unittest discover -s scripts -p 'test_*.py'
   # Test WebAssembly target
   test-wasm:
     name: Test WASM
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           target: wasm32-unknown-unknown

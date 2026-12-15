@@ -1,40 +1,120 @@
 name: Cross-Validate
 
 on:
-  # Manual trigger
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      seed:
+        description: Reproducible integer seed
+        type: string
+        default: '2119'
+      count:
+        description: Cases per seed (use a multiple of 16 for family coverage)
+        type: number
+        default: 32
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_call:
+    inputs:
+      ref:
+        description: Exact ref to validate, including manual release tags
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('cross-validation-pr-{0}', github.event.pull_request.number) || format('cross-validation-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   cross-validate:
-    name: Cross-validate
-    runs-on: macos-latest
+    name: Pinned calculators and generated histories
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-
-      - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
-
-      - name: Build cgt-tool
-        run: cargo build --release
-
-      - name: Setup Python
-        uses: actions/setup-python@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-
-      - name: Clone and build cgtcalc
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: Swatinem/rust-cache@v2
+      - name: Check Swift version
+        id: swift
         run: |
-          git clone --depth 1 https://github.com/mattjgalloway/cgtcalc "$HOME/cgtcalc"
-          cd "$HOME/cgtcalc"
-          swift build -c release
-
-      - name: Run cross-validation
+          swift --version
+          version=$(swift --version | python -c 'import re,sys; match=re.search(r"Swift version (\d+\.\d+(?:\.\d+)?)",sys.stdin.read()); assert match and int(match[1].split(".")[0]) >= 6, "Swift 6+ required"; print(match[1])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        with:
+          path: scripts/adapters/swift/.build
+          key: swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('scripts/adapters/swift/Package.resolved') }}
+      - name: Build cgt-tool
+        run: cargo build --locked --release -p cgt-cli
+      - name: Install locked Python tools and oracle
+        run: uv sync --locked --group dev --group oracles
+      - name: Build pinned Swift bridge
+        run: swift build --package-path scripts/adapters/swift -c release --disable-automatic-resolution
+      - name: Run smoke, fixtures, and generated histories
+        id: validation
+        env:
+          CGT_TOOL_BIN: ${{ github.workspace }}/target/release/cgt-tool
+          CGT_SWIFT_ORACLE_BIN: ${{ github.workspace }}/scripts/adapters/swift/.build/release/cgt-validation-oracle
+          UV_OFFLINE: 'true'
+          VALIDATION_EVENT: ${{ github.event_name }}
+          CHECKOUT_REF: ${{ inputs.ref }}
+          INPUT_SEED: ${{ inputs.seed }}
+          INPUT_COUNT: ${{ inputs.count }}
         run: |
-          export PATH="$PWD/target/release:$HOME/cgtcalc/.build/release:$PATH"
-          python3 scripts/cross-validate.py tests/inputs/*.cgt
+          args=(tests/inputs/*.cgt --artifacts target/validation)
+          if [[ "$VALIDATION_EVENT" == schedule ]]; then
+            args+=(--generate 256 --seed 2119 --seed 51560 --seed "$GITHUB_RUN_ID")
+          elif [[ "$VALIDATION_EVENT" == workflow_dispatch && -z "$CHECKOUT_REF" && -n "$INPUT_SEED" ]]; then
+            args+=(--generate "$INPUT_COUNT" --seed "$INPUT_SEED")
+          else
+            args+=(--generate 32 --seed 2119 --seed 51560)
+          fi
+          # Collect both commands' evidence even if the smoke command fails.
+          set +e
+          uv run --locked --group oracles python scripts/oracle_smoke.py --artifacts target/validation/smoke
+          smoke_status=$?
+          uv run --locked --group oracles python scripts/cross-validate.py "${args[@]}"
+          comparison_status=$?
+          echo "smoke_status=$smoke_status" >> "$GITHUB_OUTPUT"
+          echo "comparison_status=$comparison_status" >> "$GITHUB_OUTPUT"
+          if (( smoke_status != 0 || comparison_status != 0 )); then
+            exit 1
+          fi
+      - name: Retain failure summary
+        if: always()
+        env:
+          SMOKE_STATUS: ${{ steps.validation.outputs.smoke_status || 'not run' }}
+          COMPARISON_STATUS: ${{ steps.validation.outputs.comparison_status || 'not run' }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as stream:
+              stream.write(f"\nSmoke exit: {os.environ['SMOKE_STATUS']}; comparison exit: {os.environ['COMPARISON_STATUS']}.\n")
+              if not Path('target/validation/results.json').is_file():
+                  stream.write('Validation did not produce a run report; inspect the failed setup/build step. No comparison coverage is claimed.\n')
+          PY
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/validation/
+          if-no-files-found: warn
+          retention-days: 14

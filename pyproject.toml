@@ -1,0 +1,26 @@
+[project]
+name = "cgt-validation"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[dependency-groups]
+dev = ["ruff>=0.12,<1", "mypy>=1.16,<2"]
+oracles = ["cgt-calc==2.0.0"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py312"
+include = ["scripts/**/*.py", "pyproject.toml"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["scripts"]
+mypy_path = ["scripts", "scripts/typings"]
+explicit_package_bases = true

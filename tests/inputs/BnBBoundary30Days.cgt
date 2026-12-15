@@ -2,8 +2,8 @@
 # Purpose: Tests the exact 30-day boundary for B&B matching
 # Rules Tested: Bed & Breakfast (30-day rule), Section 104 Pooling
 # Complexity: Simple
-# Key Features: Repurchase on day 30 vs day 31
-# Expected Outcome: Day 30 = B&B match, Day 31 = S104 match
+# Key Features: Repurchase on day 30 vs day 32
+# Expected Outcome: Day 30 = B&B match, Day 32 = S104 match
 #
 # Verification Status: Verified
 # Verified By: Manual calculation
@@ -23,9 +23,9 @@
 #   2024-08-01: SELL 100 @ £16 - £10 fees = £1,590 proceeds
 #   2024-09-02: BUY 100 @ £15 + £10 fees = £1,510 (day 32 = NOT B&B)
 #
-#   S104 match: Shares match from pool (the July 1 buy, now in pool)
-#   Pool: 100 shares @ £1,410
-#   Gain: £1,590 - £1,410 = £180
+#   S104 match: The July 1 buy was consumed by B&B, not added to the pool.
+#   Pool: The original 100 shares retain their £1,010 basis.
+#   Gain: £1,590 - £1,010 = £580
 
 2024-01-15 BUY ACME 100 @ 10.00 GBP FEES 10.00 GBP
 2024-06-01 SELL ACME 100 @ 15.00 GBP FEES 10.00 GBP

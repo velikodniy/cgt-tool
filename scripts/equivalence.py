@@ -1,357 +1,620 @@
 #!/usr/bin/env python3
-"""Numeric equivalence harness for the cgt-tool engine rewrite.
+"""Compare old/new binaries, parser output, or one binary against goldens.
 
-Modes:
-  compare (default): run two binaries over fixtures, compare report JSON
-                     numerically (tolerance 0) and classify differences.
-  parse:             compare `parse` JSON output of two binaries exactly.
-  sweep:             compare ONE binary's output against checked-in goldens
-                     (tests/json/*.json numerically over the golden's keys,
-                     tests/plain/*.txt by bytes) to detect stale goldens.
-
-Buckets (compare mode):
-  semantic        - any quantity/count/date/structure difference, and money
-                    differences > 0.01.
-  rounding-policy - money field differences with |delta| <= 0.01 (candidate
-                    last-digit rounding differences; reviewed collectively).
-  leg-granularity - per-rule sums and dates per disposal are equal but the
-                    number of match legs differs (e.g. same-day aggregation).
-
-Exit code 0 iff no differences outside --allow buckets and no errors.
+Report comparisons retain all fields except the transaction echo (parse mode
+checks that separately). Historical field aliases are supported only here.
+--allow is an explicit diagnostic policy for compare mode, never sweep mode.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import subprocess
+import os
+import re
+import shutil
 import sys
-from decimal import Decimal
+import tempfile
+from collections.abc import Sequence
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+
+from cross_validation.models import ValidationError
+from cross_validation.process import ProcessResult, run_process
 
 REPO = Path(__file__).resolve().parent.parent
 INPUTS = REPO / "tests" / "inputs"
 GOLDEN_JSON = REPO / "tests" / "json"
 GOLDEN_PLAIN = REPO / "tests" / "plain"
 ROUNDING_TOLERANCE = Decimal("0.01")
-
 MONEY_LEAVES = {
-    "total_gain", "total_loss", "net_gain", "exempt_amount",
-    "dividend_income", "dividend_tax_paid", "gross_proceeds", "proceeds",
-    "total_cost", "cost", "gain",
+    "total_gain",
+    "total_loss",
+    "net_gain",
+    "exempt_amount",
+    "taxable_gain",
+    "dividend_income",
+    "dividend_tax_paid",
+    "gross_proceeds",
+    "proceeds",
+    "total_allowable_cost",
+    "total_cost",
+    "cost",
+    "gain",
+    "rounding_adjustment",
 }
-
-# Match rules whose legs carry an acquisition date. For these the date is read
-# fail-closed (a missing/renamed field raises ShapeError) so a sum-preserving
-# re-attribution of matched lots cannot compare IDENTICAL. Section104 legs
-# legitimately have no acquisition date (pooled), so absence is allowed there.
+YEAR_MONEY = MONEY_LEAVES - {
+    "proceeds",
+    "total_cost",
+    "cost",
+    "gain",
+    "rounding_adjustment",
+}
 DATED_RULES = {"SameDay", "BedAndBreakfast"}
+RULES = DATED_RULES | {"Section104"}
+type Value = str | int | Decimal | bool | None | list[Value] | dict[str, Value]
+type View = dict[str, Value]
+type Difference = tuple[str, str, Value, Value]
 
 
-class ShapeError(Exception):
-    """Report JSON lacks a recognizable report structure."""
+class ShapeError(ValueError):
+    """Report JSON lacks a recognizable, finite report structure."""
 
 
-def run(cmd: list[str]) -> tuple[int, str, str]:
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-    return proc.returncode, proc.stdout, proc.stderr
-
-
-def report_json(binary: str, fixture: Path) -> tuple[int, dict | None]:
-    code, out, _err = run([binary, "report", str(fixture), "--format", "json"])
-    if code != 0:
-        return code, None
-    return 0, json.loads(out, parse_float=Decimal, parse_int=Decimal)
-
-
-def dec(value) -> Decimal:
-    if isinstance(value, Decimal):
+def _value(value: object) -> Value:
+    if value is None or isinstance(value, (str, bool, int)):
         return value
-    return Decimal(str(value))
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ShapeError(f"nonfinite number {value}")
+        return value
+    if isinstance(value, list):
+        return [_value(item) for item in value]
+    if isinstance(value, dict):
+        result: View = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ShapeError("object keys must be strings")
+            result[key] = _value(item)
+        return result
+    raise ShapeError(f"invalid JSON value {value!r}")
 
 
-def get_first(mapping: dict, *names: str):
-    """Read a field under any of its legacy/new aliases."""
-    for name in names:
-        if name in mapping:
-            return mapping[name]
-    raise ShapeError(f"none of {names} present in keys {sorted(mapping)}")
+def _pairs(pairs: list[tuple[str, object]]) -> View:
+    result: View = {}
+    for key, value in pairs:
+        if key in result:
+            raise ShapeError(f"duplicate JSON key {key!r}")
+        result[key] = _value(value)
+    return result
 
 
-def view(report: dict) -> dict:
-    """Reduce a report to a comparable numeric view.
+def _constant(value: str) -> Value:
+    raise ShapeError(f"nonfinite JSON constant {value}")
 
-    Per-disposal match legs are reduced to per-rule sums + leg count + the
-    set of acquisition dates, so value-neutral leg regrouping is
-    distinguishable from value or attribution changes. The `transactions`
-    echo is ignored (covered by parse mode).
+
+def decode_json(text: str) -> Value:
+    decoded: object = json.loads(
+        text, parse_float=Decimal, object_pairs_hook=_pairs, parse_constant=_constant
+    )
+    return _value(decoded)
+
+
+def _object(value: Value, label: str) -> View:
+    if not isinstance(value, dict):
+        raise ShapeError(f"{label} must be an object")
+    return value
+
+
+def _array(value: Value, label: str) -> list[Value]:
+    if not isinstance(value, list):
+        raise ShapeError(f"{label} must be an array")
+    return value
+
+
+def _text(value: Value, label: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ShapeError(f"{label} must be a nonempty string")
+    return value
+
+
+def dec(value: Value) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
+        raise ShapeError(f"invalid decimal {value!r}")
+    try:
+        result = Decimal(value)
+    except InvalidOperation as exc:
+        raise ShapeError(f"invalid decimal {value!r}") from exc
+    if not result.is_finite():
+        raise ShapeError(f"nonfinite decimal {value!r}")
+    return result
+
+
+def _date(value: Value) -> str:
+    text = _text(value, "date")
+    try:
+        parsed = date.fromisoformat(text)
+    except ValueError as exc:
+        raise ShapeError(f"invalid date {text!r}") from exc
+    if parsed.isoformat() != text:
+        raise ShapeError(f"date must use YYYY-MM-DD: {text!r}")
+    return text
+
+
+def _period(value: Value) -> str:
+    text = _text(value, "period")
+    if not re.fullmatch(r"[0-9]{4}/[0-9]{2}", text):
+        raise ShapeError(f"invalid tax period {text!r}")
+    if int(text[-2:]) != (int(text[:4]) + 1) % 100:
+        raise ShapeError(f"invalid tax period {text!r}")
+    return text
+
+
+def get_first(mapping: View, *names: str) -> Value:
+    """Read historical aliases, rejecting contradictory duplicate aliases."""
+    present = [mapping[name] for name in names if name in mapping]
+    if not present:
+        raise ShapeError(f"none of {names} present in keys {sorted(mapping)}")
+    if any(item != present[0] for item in present[1:]):
+        raise ShapeError(f"conflicting aliases {names}")
+    return present[0]
+
+
+def _extra(mapping: View, known: set[str]) -> View:
+    return {key: value for key, value in mapping.items() if key not in known}
+
+
+def _unique(target: View, key: str, value: Value) -> None:
+    if key in target:
+        raise ShapeError(f"duplicate report identity {key!r}")
+    target[key] = value
+
+
+def view(report: Value) -> View:
+    """Retain complete annual data and attribution by (rule, acquisition date).
+
+    Known match values aggregate only within the same attribution identity;
+    leg counts remain available as an opt-in historical comparison bucket.
+    Missing financial fields stay absent, so they cannot equal a numeric zero.
     """
-    v: dict = {"years": {}, "disposals": {}, "holdings": {}}
-    seq: dict[str, int] = {}
-    for year in report.get("tax_years", []):
-        period = str(get_first(year, "period"))
-        y = {"disposal_count": int(dec(get_first(year, "disposal_count")))}
-        for key in ("total_gain", "total_loss", "net_gain", "exempt_amount",
-                    "dividend_income", "dividend_tax_paid"):
-            if key in year:
-                y[key] = dec(year[key])
-        v["years"][period] = y
-        for d in year.get("disposals", []):
-            base = f"{period}|{d['date']}|{d['ticker']}"
-            n = seq.get(base, 0)
-            seq[base] = n + 1
-            dk = f"{base}|{n}" if n else base
-            entry = {
-                "quantity": dec(get_first(d, "quantity", "qty")),
-                "gross_proceeds": dec(d["gross_proceeds"]),
-                "proceeds": dec(d["proceeds"]),
-            }
-            rules: dict = {}
-            dates: dict[str, set] = {}
-            for m in get_first(d, "matches", "legs"):
-                rule = str(m["rule"])
-                r = rules.setdefault(
-                    rule,
-                    {"qty": Decimal(0), "cost": Decimal(0),
-                     "gain": Decimal(0), "legs": 0},
+    root = _object(report, "report")
+    years: View = {}
+    disposals: View = {}
+    holdings: View = {}
+    for raw_year in _array(root["tax_years"], "tax_years"):
+        year = _object(raw_year, "year")
+        period = _period(year["period"])
+        count = dec(year["disposal_count"])
+        if count < 0 or count != count.to_integral_value():
+            raise ShapeError("disposal_count must be a nonnegative integer")
+        summary = _extra(
+            year, {"period", "disposals"} | YEAR_MONEY | {"disposal_count"}
+        )
+        summary["disposal_count"] = int(count)
+        for field in YEAR_MONEY:
+            if field in year:
+                summary[field] = dec(year[field])
+        _unique(years, period, summary)
+        for raw_disposal in _array(year["disposals"], "disposals"):
+            disposal = _object(raw_disposal, "disposal")
+            day = _date(disposal["date"])
+            ticker = _text(disposal["ticker"], "ticker")
+            key = f"{period}|{day}|{ticker}"
+            entry: View = {
+                "other": _extra(
+                    disposal,
+                    {
+                        "date",
+                        "ticker",
+                        "quantity",
+                        "qty",
+                        "gross_proceeds",
+                        "proceeds",
+                        "matches",
+                        "legs",
+                        "rounding_adjustment",
+                    },
                 )
-                r["qty"] += dec(get_first(m, "quantity", "qty"))
-                r["cost"] += dec(get_first(m, "allowable_cost", "cost"))
-                r["gain"] += dec(get_first(m, "gain_or_loss", "gain"))
-                r["legs"] += 1
+            }
+            entry.update(
+                {
+                    "quantity": dec(get_first(disposal, "quantity", "qty")),
+                    "gross_proceeds": dec(disposal["gross_proceeds"]),
+                    "proceeds": dec(disposal["proceeds"]),
+                }
+            )
+            if "rounding_adjustment" in disposal:
+                entry["rounding_adjustment"] = dec(disposal["rounding_adjustment"])
+            elif "matches" in disposal and "quantity" in disposal:
+                # Only the current report schema promises this optional zero.
+                entry["rounding_adjustment"] = Decimal(0)
+            groups: dict[str, View] = {}
+            for raw_match in _array(get_first(disposal, "matches", "legs"), "matches"):
+                match = _object(raw_match, "match")
+                rule = _text(match["rule"], "rule")
+                if rule not in RULES:
+                    raise ShapeError(f"unknown match rule {rule!r}")
                 if rule in DATED_RULES:
-                    # Fail closed: a dropped/renamed date field on a dated rule
-                    # must raise, not silently empty the attribution set.
-                    dates.setdefault(rule, set()).add(
-                        str(get_first(m, "acquisition_date", "acq_date"))
-                    )
+                    acquired = _date(get_first(match, "acquisition_date", "acq_date"))
                 else:
-                    acq = m.get("acquisition_date", m.get("acq_date"))
-                    if acq:
-                        dates.setdefault(rule, set()).add(str(acq))
-            for rule, r in rules.items():
-                r["dates"] = ",".join(sorted(dates.get(rule, set())))
-            entry["rules"] = rules
-            v["disposals"][dk] = entry
-    for h in report.get("holdings", []):
-        v["holdings"][h["ticker"]] = {
-            "quantity": dec(h["quantity"]),
-            "total_cost": dec(get_first(h, "total_cost", "cost")),
-        }
-    return v
+                    acquired_value = (
+                        get_first(match, "acquisition_date", "acq_date")
+                        if "acquisition_date" in match or "acq_date" in match
+                        else None
+                    )
+                    if acquired_value is not None:
+                        raise ShapeError("Section104 must not have an acquisition date")
+                    acquired = ""
+                group = groups.setdefault(
+                    f"{rule}|{acquired}",
+                    {
+                        "qty": Decimal(0),
+                        "cost": Decimal(0),
+                        "gain": Decimal(0),
+                        "legs": 0,
+                    },
+                )
+                for field, aliases in (
+                    ("qty", ("quantity", "qty")),
+                    ("cost", ("allowable_cost", "cost")),
+                    ("gain", ("gain_or_loss", "gain")),
+                ):
+                    group[field] = dec(group[field]) + dec(get_first(match, *aliases))
+                group["legs"] = int(dec(group["legs"])) + 1
+                extras = _extra(
+                    match,
+                    {
+                        "rule",
+                        "quantity",
+                        "qty",
+                        "allowable_cost",
+                        "cost",
+                        "gain_or_loss",
+                        "gain",
+                        "acquisition_date",
+                        "acq_date",
+                    },
+                )
+                if extras:
+                    unknown = group.setdefault("unknown_legs", [])
+                    if not isinstance(unknown, list):
+                        raise ShapeError("unknown leg metadata must be an array")
+                    unknown.append(extras)
+            entry["rules"] = {key: value for key, value in groups.items()}
+            _unique(disposals, key, entry)
+    for raw_holding in _array(root["holdings"], "holdings"):
+        holding = _object(raw_holding, "holding")
+        ticker = _text(holding["ticker"], "ticker")
+        entry = _extra(holding, {"ticker", "quantity", "qty", "total_cost", "cost"})
+        entry.update(
+            {
+                "quantity": dec(get_first(holding, "quantity", "qty")),
+                "total_cost": dec(get_first(holding, "total_cost", "cost")),
+            }
+        )
+        _unique(holdings, ticker, entry)
+    return {
+        "years": years,
+        "disposals": disposals,
+        "holdings": holdings,
+        "other": _extra(root, {"tax_years", "holdings", "transactions"}),
+    }
 
 
-def flatten(view_dict: dict, prefix: str = "") -> dict[str, object]:
-    flat: dict[str, object] = {}
-    for key, value in view_dict.items():
-        path = f"{prefix}.{key}" if prefix else str(key)
-        if isinstance(value, dict):
-            flat.update(flatten(value, path))
+def flatten(value: View, prefix: str = "") -> View:
+    flat: View = {}
+    for key, item in value.items():
+        escaped = key.replace("~", "~0").replace("/", "~1").replace(".", "~2")
+        path = f"{prefix}.{escaped}" if prefix else escaped
+        if isinstance(item, dict) and item:
+            flat.update(flatten(item, path))
         else:
-            flat[path] = value
+            flat[path] = item
     return flat
 
 
-def classify(path: str, old, new) -> str:
-    leaf = path.rsplit(".", 1)[-1]
-    if leaf == "legs":
+def classify(path: str, old: Value, new: Value) -> str:
+    parts = path.split(".")
+    leaf = parts[-1]
+    attribution = len(parts) == 5 and parts[0] == "disposals" and parts[2] == "rules"
+    if attribution and leaf == "legs":
         return "leg-granularity"
-    if leaf in MONEY_LEAVES \
-            and isinstance(old, Decimal) and isinstance(new, Decimal) \
-            and abs(old - new) <= ROUNDING_TOLERANCE:
+    money = (
+        len(parts) == 3
+        and parts[0] in {"years", "disposals", "holdings"}
+        and leaf in MONEY_LEAVES
+    ) or (attribution and leaf in {"cost", "gain"})
+    if (
+        money
+        and isinstance(old, Decimal)
+        and isinstance(new, Decimal)
+        and abs(old - new) <= ROUNDING_TOLERANCE
+    ):
         return "rounding-policy"
     return "semantic"
 
 
-def diff_views(old: dict, new: dict,
-               one_sided: bool = False) -> list[tuple[str, str, object, object]]:
-    """Return (bucket, path, old, new) tuples.
-
-    one_sided: compare only keys present in `old` (golden-vs-live sweeps;
-    fields the live binary added since the golden was written are not
-    staleness). Missing keys are semantic either way.
-    """
-    out: list[tuple[str, str, object, object]] = []
-    fo, fn = flatten(old), flatten(new)
-    keys = sorted(fo) if one_sided else sorted(set(fo) | set(fn))
-    for path in keys:
-        if path not in fo:
-            out.append(("semantic", path, "<absent>", fn[path]))
-        elif path not in fn:
-            out.append(("semantic", path, fo[path], "<absent>"))
-        elif fo[path] != fn[path]:
-            out.append((classify(path, fo[path], fn[path]),
-                        path, fo[path], fn[path]))
-    # Leg-count diffs whose sums or dates also differ are semantic.
-    parents_with_value_diffs = {
-        p.rsplit(".", 1)[0] for b, p, _, _ in out
-        if p.rsplit(".", 1)[-1] in {"qty", "cost", "gain", "dates"}
+def diff_views(old: View, new: View) -> list[Difference]:
+    """Compare the union of all keys, including unknown and empty structures."""
+    result: list[Difference] = []
+    before, after = flatten(old), flatten(new)
+    for path in sorted(before.keys() | after.keys()):
+        if path not in before:
+            result.append(("semantic", path, "<absent>", after[path]))
+        elif path not in after:
+            result.append(("semantic", path, before[path], "<absent>"))
+        elif before[path] != after[path]:
+            result.append(
+                (
+                    classify(path, before[path], after[path]),
+                    path,
+                    before[path],
+                    after[path],
+                )
+            )
+    changed = {
+        path.rsplit(".", 1)[0]
+        for _, path, _, _ in result
+        if path.rsplit(".", 1)[-1] in {"qty", "cost", "gain"}
     }
-    return [(("semantic" if b == "leg-granularity"
-              and p.rsplit(".", 1)[0] in parents_with_value_diffs else b),
-             p, o, n)
-            for b, p, o, n in out]
+    return [
+        (
+            "semantic"
+            if bucket == "leg-granularity" and path.rsplit(".", 1)[0] in changed
+            else bucket,
+            path,
+            old_value,
+            new_value,
+        )
+        for bucket, path, old_value, new_value in result
+    ]
 
 
 def fixtures(args_fixtures: list[str]) -> list[Path]:
-    if args_fixtures:
-        return [Path(f) for f in args_fixtures]
-    return sorted(INPUTS.glob("*.cgt"))
+    return (
+        [Path(item).resolve() for item in args_fixtures]
+        if args_fixtures
+        else sorted(INPUTS.resolve().glob("*.cgt"))
+    )
 
 
-def safe_view(report: dict, label: str) -> tuple[dict | None, str | None]:
+def safe_view(report: Value, label: str) -> tuple[View | None, str | None]:
     try:
         return view(report), None
-    except (ShapeError, KeyError, TypeError) as exc:
+    except (ShapeError, KeyError) as exc:
         return None, f"{label} report shape unrecognized: {exc}"
 
 
-def mode_compare(args) -> int:
-    failures = 0
-    compared = 0
+def run(cmd: list[str]) -> ProcessResult:
+    """Run an already-resolved binary with isolated config and working directory."""
+    with tempfile.TemporaryDirectory(prefix="cgt-equivalence-") as temporary:
+        environment = dict(os.environ)
+        environment["HOME"] = temporary
+        environment["XDG_CONFIG_HOME"] = temporary
+        return run_process(cmd, cwd=temporary, env=environment)
+
+
+def _output(result: ProcessResult, label: str) -> Value:
+    try:
+        return decode_json(result.require_success())
+    except (ValidationError, ShapeError, json.JSONDecodeError) as exc:
+        raise ShapeError(f"{label}: {exc}\nstderr:\n{result.stderr}") from exc
+
+
+def report_json(binary: str, fixture: Path) -> Value:
+    return _output(
+        run([binary, "report", str(fixture.resolve()), "--format", "json"]), "report"
+    )
+
+
+def _print_diffs(differences: list[Difference], allowed: Sequence[str] = ()) -> int:
+    accepted = 0
+    for bucket, path, old, new in differences:
+        marker = " ALLOWED" if bucket in allowed else ""
+        print(f"  [{bucket}{marker}] {path}: {old} -> {new}")
+        accepted += bucket in allowed
+    return accepted
+
+
+def mode_compare(args: argparse.Namespace) -> int:
+    failures = compared = allowed_count = allowed_errors = 0
     totals: dict[str, int] = {}
     for fixture in fixtures(args.fixtures):
-        old_code, old_rep = report_json(args.old, fixture)
-        new_code, new_rep = report_json(args.new, fixture)
-        if old_code != 0 or new_code != 0:
-            if old_code != 0 and new_code != 0:
-                # Both binaries erroring verifies nothing: a broken/missing
-                # oracle would otherwise make the whole run pass. Fail unless
-                # explicitly allowlisted.
-                print(f"BOTH-ERROR  {fixture.name}")
-                if not args.allow_both_error:
-                    failures += 1
+        old = run([args.old, "report", str(fixture), "--format", "json"])
+        new = run([args.new, "report", str(fixture), "--format", "json"])
+        failed = [
+            item.returncode != 0 or item.error is not None or item.timed_out
+            for item in (old, new)
+        ]
+        if any(failed):
+            accepted = all(failed) and args.allow_both_error
+            print(f"{'BOTH-ERROR ALLOWED' if accepted else 'ERROR'} {fixture.name}")
+            for label, item in (("old", old), ("new", new)):
+                if item.returncode != 0 or item.error is not None or item.timed_out:
+                    try:
+                        item.require_success()
+                    except ValidationError as exc:
+                        print(f"  {label}: {exc}")
+            if accepted:
+                allowed_errors += 1
             else:
-                print(f"SEMANTIC    {fixture.name}: exit codes "
-                      f"old={old_code} new={new_code}")
                 failures += 1
             continue
-        old_view, old_err = safe_view(old_rep, "old")
-        new_view, new_err = safe_view(new_rep, "new")
-        if old_err or new_err:
-            print(f"SEMANTIC    {fixture.name}: {old_err or new_err}")
+        try:
+            old_view = view(_output(old, "old"))
+            new_view = view(_output(new, "new"))
+        except (ShapeError, KeyError) as exc:
+            print(f"ERROR       {fixture.name}: {exc}")
             failures += 1
             continue
         compared += 1
-        diffs = diff_views(old_view, new_view)
-        if not diffs:
-            print(f"IDENTICAL   {fixture.name}")
-            continue
-        buckets = sorted({b for b, *_ in diffs})
-        print(f"DIFFS       {fixture.name}: {', '.join(buckets)}")
-        for bucket, path, old, new in diffs:
+        differences = diff_views(old_view, new_view)
+        print(f"{'DIFFS' if differences else 'IDENTICAL'} {fixture.name}")
+        accepted_count = _print_diffs(differences, args.allow)
+        allowed_count += accepted_count
+        failures += len(differences) - accepted_count
+        for bucket, *_ in differences:
             totals[bucket] = totals.get(bucket, 0) + 1
-            print(f"  [{bucket}] {path}: {old} -> {new}")
-            if bucket not in args.allow:
-                failures += 1
-    if compared == 0:
-        # No fixture produced a comparable result on both sides — absence of
-        # verification is not success, regardless of the allowlist.
+    if not compared:
         print("ERROR       no fixtures were successfully compared")
         failures += 1
-    print(f"\nbucket totals: {totals or 'none'}")
-    return 1 if failures else 0
+    print(
+        f"\ncompared: {compared}; bucket totals: {totals or 'none'}; allowed differences: {allowed_count}; allowed both-error: {allowed_errors}"
+    )
+    return int(failures != 0)
 
 
-def mode_parse(args) -> int:
-    failures = 0
-    compared = 0
+def mode_parse(args: argparse.Namespace) -> int:
+    failures = compared = allowed_errors = 0
     for fixture in fixtures(args.fixtures):
         old = run([args.old, "parse", str(fixture)])
         new = run([args.new, "parse", str(fixture)])
-        if (old[0], new[0]) != (0, 0):
-            if old[0] and new[0]:
-                print(f"BOTH-ERROR  {fixture.name}")
-                if not args.allow_both_error:
-                    failures += 1
+        try:
+            old.require_success()
+            new.require_success()
+        except ValidationError:
+            accepted = (
+                args.allow_both_error and old.returncode != 0 and new.returncode != 0
+            )
+            print(f"{'BOTH-ERROR ALLOWED' if accepted else 'ERROR'} {fixture.name}")
+            for result in (old, new):
+                try:
+                    result.require_success()
+                except ValidationError as exc:
+                    print(exc)
+            if accepted:
+                allowed_errors += 1
             else:
-                print(f"MISMATCH    {fixture.name}")
                 failures += 1
             continue
+        try:
+            before = _output(old, "old parse")
+            after = _output(new, "new parse")
+        except ShapeError as exc:
+            print(f"ERROR       {fixture.name}: {exc}")
+            failures += 1
+            continue
         compared += 1
-        if json.loads(old[1], parse_float=Decimal) == \
-                json.loads(new[1], parse_float=Decimal):
+        if before == after:
             print(f"IDENTICAL   {fixture.name}")
         else:
-            print(f"MISMATCH    {fixture.name}")
+            print(f"MISMATCH    {fixture.name}: {before} -> {after}")
             failures += 1
-    if compared == 0:
+    if not compared:
         print("ERROR       no fixtures were successfully compared")
         failures += 1
-    return 1 if failures else 0
+    print(f"\ncompared: {compared}; allowed both-error: {allowed_errors}")
+    return int(failures != 0)
 
 
-def mode_sweep(args) -> int:
-    stale = 0
-    for fixture in fixtures(args.fixtures):
-        name = fixture.stem
-        code, rep = report_json(args.old, fixture)
-        golden_json = GOLDEN_JSON / f"{name}.json"
-        golden_plain = GOLDEN_PLAIN / f"{name}.txt"
-        notes = []
-        if code != 0:
-            print(f"ERROR       {name}: report exited {code}")
-            continue
-        live_view, live_err = safe_view(rep, "live")
-        if golden_json.exists() and live_view is not None:
-            golden = json.loads(golden_json.read_text(),
-                                parse_float=Decimal, parse_int=Decimal)
-            golden_view, golden_err = safe_view(golden, "golden")
-            if golden_err:
-                notes.append(f"json {golden_err}")
-            else:
-                diffs = diff_views(golden_view, live_view, one_sided=True)
-                if diffs:
-                    notes.append(f"json STALE ({len(diffs)} diffs)")
-                    for bucket, path, old, new in diffs[:args.max_diffs]:
-                        notes.append(f"    [{bucket}] {path}: {old} -> {new}")
-        elif live_err:
-            notes.append(f"json {live_err}")
+def mode_sweep(args: argparse.Namespace) -> int:
+    stale = compared = 0
+    selected = fixtures(args.fixtures)
+    if not selected:
+        print("ERROR       no fixtures discovered")
+        return 1
+    for fixture in selected:
+        notes: list[str] = []
+        golden_json = GOLDEN_JSON / f"{fixture.stem}.json"
+        golden_plain = GOLDEN_PLAIN / f"{fixture.stem}.txt"
+        try:
+            live = view(report_json(args.old, fixture))
+        except (ShapeError, KeyError) as exc:
+            live = None
+            notes.append(f"json ERROR {exc}")
+        try:
+            golden = view(decode_json(golden_json.read_text(encoding="utf-8")))
+        except (
+            OSError,
+            UnicodeError,
+            ShapeError,
+            KeyError,
+            json.JSONDecodeError,
+        ) as exc:
+            golden = None
+            notes.append(f"json golden ERROR {golden_json}: {exc}")
+        if live is not None and golden is not None:
+            differences = diff_views(golden, live)
+            if differences:
+                notes.append(f"json STALE ({len(differences)} differences)")
+                notes.extend(
+                    f"[{bucket}] {path}: {old} -> {new}"
+                    for bucket, path, old, new in differences
+                )
+        plain = run([args.old, "report", str(fixture), "--format", "plain"])
+        try:
+            plain.require_success()
+        except ValidationError as exc:
+            notes.append(f"plain ERROR {exc}")
+        try:
+            expected_plain = golden_plain.read_bytes()
+        except OSError as exc:
+            notes.append(f"plain golden ERROR {golden_plain}: {exc}")
         else:
-            notes.append("json MISSING")
-        if golden_plain.exists():
-            pcode, pout, _ = run([args.old, "report", str(fixture),
-                                  "--format", "plain"])
-            if pcode != 0:
-                notes.append(f"plain ERROR exit {pcode}")
-            elif pout != golden_plain.read_text():
-                notes.append("plain STALE (byte diff)")
-        else:
-            notes.append("plain MISSING")
+            if plain.returncode == 0 and not plain.error and not plain.timed_out:
+                if plain.stdout_bytes != expected_plain:
+                    notes.append(
+                        f"plain STALE (byte diff): golden={expected_plain!r}; live={plain.stdout_bytes!r}"
+                    )
         if notes:
             stale += 1
-            print(f"STALE/GAP   {name}")
-            for n in notes:
-                print(f"  {n}")
+            print(f"STALE/GAP   {fixture.name}")
+            for note in notes:
+                print(f"  {note}")
         else:
-            print(f"MATCH       {name}")
-    print(f"\n{stale} fixture(s) with staleness or gaps")
-    return 0  # sweep is informational
+            compared += 1
+            print(f"MATCH       {fixture.name}")
+    print(
+        f"\n{compared} matching fixture(s); {stale} fixture(s) with staleness or gaps"
+    )
+    return int(stale != 0 or compared == 0)
 
 
-def main() -> int:
+def _binary(value: str) -> str:
+    resolved = shutil.which(value)
+    if resolved is None:
+        raise ValidationError(
+            f"Required executable not found or not executable: {value!r}"
+        )
+    return str(Path(resolved).resolve())
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["compare", "parse", "sweep"],
-                        default="compare")
-    parser.add_argument("--old", required=True,
-                        help="oracle binary (or the only binary, in sweep). "
-                             "Post-rewrite the oracle is the last released "
-                             "cgt-tool binary; the in-repo target/oracle/cgt-tool "
-                             "is the pre-rewrite reference snapshot.")
+    parser.add_argument(
+        "--mode", choices=["compare", "parse", "sweep"], default="compare"
+    )
+    parser.add_argument(
+        "--old", required=True, help="reference binary (only binary in sweep)"
+    )
     parser.add_argument("--new", help="candidate binary (compare/parse)")
-    parser.add_argument("--allow", nargs="*", default=[],
-                        choices=["rounding-policy", "leg-granularity"],
-                        help="buckets that do not fail the run")
-    parser.add_argument("--allow-both-error", action="store_true",
-                        help="do not fail when BOTH binaries error on a fixture "
-                             "(default: BOTH-ERROR is a failure)")
-    parser.add_argument("--max-diffs", type=int, default=20)
+    parser.add_argument(
+        "--allow", nargs="*", default=[], choices=["rounding-policy", "leg-granularity"]
+    )
+    parser.add_argument("--allow-both-error", action="store_true")
+    parser.add_argument(
+        "--max-diffs",
+        type=int,
+        default=20,
+        help="legacy option; all differences are always printed",
+    )
     parser.add_argument("fixtures", nargs="*")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.mode in {"compare", "parse"} and not args.new:
         parser.error("--new is required for compare/parse modes")
-    return {"compare": mode_compare, "parse": mode_parse,
-            "sweep": mode_sweep}[args.mode](args)
+    if args.mode != "compare" and args.allow:
+        parser.error("--allow is only valid in compare mode")
+    try:
+        args.old = _binary(args.old)
+        if args.new:
+            args.new = _binary(args.new)
+    except ValidationError as exc:
+        print(f"ERROR       {exc}")
+        return 1
+    return {"compare": mode_compare, "parse": mode_parse, "sweep": mode_sweep}[
+        args.mode
+    ](args)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,233 @@
+{
+  "schema_version": 1,
+  "expectations": [
+    {
+      "id": "swift-WithAssetEventsBB-1",
+      "fixture": "tests/inputs/WithAssetEventsBB.cgt",
+      "input_sha256": "35eeb367c2a4cf25bcba1025d4a29116a8c6b409e309d985d3b46948eab1866e",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2019~120|2019-11-05|GB00B3TYHH97/allowable_cost",
+      "tool_value": "7475.40",
+      "oracle_value": "7491.21",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3805.80 plus pooled cost 3669.595 gives complete disposal cost 7475.395, rounded 7475.40; net proceeds 7756.30 minus that raw cost gives 280.905, rounded 280.91. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsBB-2",
+      "fixture": "tests/inputs/WithAssetEventsBB.cgt",
+      "input_sha256": "35eeb367c2a4cf25bcba1025d4a29116a8c6b409e309d985d3b46948eab1866e",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2019~120|2019-11-05|GB00B3TYHH97/gain_or_loss",
+      "tool_value": "280.91",
+      "oracle_value": "265.10",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3805.80 plus pooled cost 3669.595 gives complete disposal cost 7475.395, rounded 7475.40; net proceeds 7756.30 minus that raw cost gives 280.905, rounded 280.91. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsBB-3",
+      "fixture": "tests/inputs/WithAssetEventsBB.cgt",
+      "input_sha256": "35eeb367c2a4cf25bcba1025d4a29116a8c6b409e309d985d3b46948eab1866e",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2019~120/total_gain",
+      "tool_value": "280.91",
+      "oracle_value": "265.10",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3805.80 plus pooled cost 3669.595 gives complete disposal cost 7475.395, rounded 7475.40; net proceeds 7756.30 minus that raw cost gives 280.905, rounded 280.91. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsBB-4",
+      "fixture": "tests/inputs/WithAssetEventsBB.cgt",
+      "input_sha256": "35eeb367c2a4cf25bcba1025d4a29116a8c6b409e309d985d3b46948eab1866e",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2019~120/net_gain",
+      "tool_value": "280.91",
+      "oracle_value": "265.10",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3805.80 plus pooled cost 3669.595 gives complete disposal cost 7475.395, rounded 7475.40; net proceeds 7756.30 minus that raw cost gives 280.905, rounded 280.91. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsBB-5",
+      "fixture": "tests/inputs/WithAssetEventsBB.cgt",
+      "input_sha256": "35eeb367c2a4cf25bcba1025d4a29116a8c6b409e309d985d3b46948eab1866e",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2019~120/total_allowable_cost",
+      "tool_value": "7475.40",
+      "oracle_value": "7491.21",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3805.80 plus pooled cost 3669.595 gives complete disposal cost 7475.395, rounded 7475.40; net proceeds 7756.30 minus that raw cost gives 280.905, rounded 280.91. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsBB-6",
+      "fixture": "tests/inputs/WithAssetEventsBB.cgt",
+      "input_sha256": "35eeb367c2a4cf25bcba1025d4a29116a8c6b409e309d985d3b46948eab1866e",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/holdings/GB00B3TYHH97/total_cost",
+      "tool_value": "3685.41",
+      "oracle_value": "3669.60",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3805.80 plus pooled cost 3669.595 gives complete disposal cost 7475.395, rounded 7475.40; net proceeds 7756.30 minus that raw cost gives 280.905, rounded 280.91. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsSameDay-1",
+      "fixture": "tests/inputs/WithAssetEventsSameDay.cgt",
+      "input_sha256": "08c2ca9fe938074225929355ee95d64a2472b5acc31998d41c7a6b328eaf5305",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2019~120|2019-11-05|GB00B3TYHH97/allowable_cost",
+      "tool_value": "7556.00",
+      "oracle_value": "7571.81",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3886.40 plus pooled cost 3669.595 gives complete disposal cost 7555.995, rounded 7556.00; net proceeds 7756.30 minus that raw cost gives 200.305, rounded 200.31. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsSameDay-2",
+      "fixture": "tests/inputs/WithAssetEventsSameDay.cgt",
+      "input_sha256": "08c2ca9fe938074225929355ee95d64a2472b5acc31998d41c7a6b328eaf5305",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/disposals/2019~120|2019-11-05|GB00B3TYHH97/gain_or_loss",
+      "tool_value": "200.31",
+      "oracle_value": "184.50",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3886.40 plus pooled cost 3669.595 gives complete disposal cost 7555.995, rounded 7556.00; net proceeds 7756.30 minus that raw cost gives 200.305, rounded 200.31. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsSameDay-3",
+      "fixture": "tests/inputs/WithAssetEventsSameDay.cgt",
+      "input_sha256": "08c2ca9fe938074225929355ee95d64a2472b5acc31998d41c7a6b328eaf5305",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2019~120/total_gain",
+      "tool_value": "200.31",
+      "oracle_value": "184.50",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3886.40 plus pooled cost 3669.595 gives complete disposal cost 7555.995, rounded 7556.00; net proceeds 7756.30 minus that raw cost gives 200.305, rounded 200.31. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsSameDay-4",
+      "fixture": "tests/inputs/WithAssetEventsSameDay.cgt",
+      "input_sha256": "08c2ca9fe938074225929355ee95d64a2472b5acc31998d41c7a6b328eaf5305",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2019~120/net_gain",
+      "tool_value": "200.31",
+      "oracle_value": "184.50",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3886.40 plus pooled cost 3669.595 gives complete disposal cost 7555.995, rounded 7556.00; net proceeds 7756.30 minus that raw cost gives 200.305, rounded 200.31. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsSameDay-5",
+      "fixture": "tests/inputs/WithAssetEventsSameDay.cgt",
+      "input_sha256": "08c2ca9fe938074225929355ee95d64a2472b5acc31998d41c7a6b328eaf5305",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/years/2019~120/total_allowable_cost",
+      "tool_value": "7556.00",
+      "oracle_value": "7571.81",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3886.40 plus pooled cost 3669.595 gives complete disposal cost 7555.995, rounded 7556.00; net proceeds 7756.30 minus that raw cost gives 200.305, rounded 200.31. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    },
+    {
+      "id": "swift-WithAssetEventsSameDay-6",
+      "fixture": "tests/inputs/WithAssetEventsSameDay.cgt",
+      "input_sha256": "08c2ca9fe938074225929355ee95d64a2472b5acc31998d41c7a6b328eaf5305",
+      "oracle": "cgtcalc",
+      "oracle_version": "29adf5bf39f870d4098bc828f356864190e41969",
+      "kind": "difference",
+      "field": "/holdings/GB00B3TYHH97/total_cost",
+      "tool_value": "3685.41",
+      "oracle_value": "3669.60",
+      "reason": "Independently worked chronological pool semantics (docs/spec.md corporate actions; docs/tax-rules.md matching, capital returns and accumulation): opening adjusted basis is 7339.19; its 20-share remainder costs 3669.595. Matched acquisition cost 3886.40 plus pooled cost 3669.595 gives complete disposal cost 7555.995, rounded 7556.00; net proceeds 7756.30 minus that raw cost gives 200.305, rounded 200.31. The later held-share distributions add 110.93 - 95.12 = 15.81 only to the carried-forward pool, yielding 3685.405, rounded 3685.41. The pinned Swift eventAdjustment instead moves that 15.81 onto the already-disposed matched leg and leaves the pool unadjusted. This entry accepts only this observed field/value tuple, not other corporate-action histories.",
+      "evidence": [
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51575",
+        "https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57844",
+        "https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2025#accumulation-units",
+        "https://github.com/mattjgalloway/cgtcalc/blob/29adf5bf39f870d4098bc828f356864190e41969/Sources/CGTCalcCore/Models/Calculation.swift"
+      ]
+    }
+  ]
+}

@@ -222,6 +222,32 @@ Use a separate input history for each owner and ownership capacity. The matching
 
 `CAPRETURN` assumes that a reduction of the cost basis is the correct treatment. The tool does not assess the distribution against the small-distribution limits. See the [documented tax limits](docs/tax-rules.md#scope-and-assumptions).
 
+## Development validation
+
+Rust tests and golden reports are supplemented by pinned external calculators,
+reproducible generated histories, accounting invariants, and Python quality checks.
+External validation needs Python 3.12, uv, Rust, and macOS 15+ with Swift 6+.
+
+```bash
+uv sync --locked --group dev --group oracles
+cargo build --locked --release -p cgt-cli
+swift build --package-path scripts/adapters/swift -c release --disable-automatic-resolution
+uv run --locked --group dev ruff check scripts
+uv run --locked --group dev ruff format --check scripts
+uv run --locked --group dev mypy
+uv run --locked --group dev python -m unittest discover -s scripts -p 'test_*.py'
+CGT_TOOL_BIN="$PWD/target/release/cgt-tool" uv run --locked --group oracles python scripts/oracle_smoke.py
+CGT_TOOL_BIN="$PWD/target/release/cgt-tool" uv run --locked --group oracles python scripts/cross-validate.py tests/inputs/*.cgt --generate 32 --seed 2119 --seed 51560
+```
+
+One unexplained penny fails validation; an agreeing calculator cannot cancel
+another's discrepancy. All findings and capability gaps remain visible in
+`target/validation/results.json`. Replay a saved case with
+`python scripts/cross-validate.py --replay <bundle-directory>` in the oracle environment.
+Bundles contain the exact financial input and should not be shared unintentionally.
+See [validation policy and evidence](docs/architecture.md#testing-and-cross-validation)
+for comparison boundaries, exact reviewed exceptions, and the separate equivalence sweep.
+
 ## Acknowledgments
 
 Tests and ideas reused from [cgtcalc](https://github.com/mattjgalloway/cgtcalc) made this project possible.

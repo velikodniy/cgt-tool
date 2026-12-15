@@ -1,175 +1,494 @@
-"""Tests for comparison failures and local binary selection."""
+"""Run-level regressions: independent disagreement, absent coverage, and evidence."""
 
-import importlib.util
 import io
-import os
-import subprocess
+import json
+import shlex
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
-from decimal import Decimal
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import cgt_parse
+from cross_validation import cli
+from cross_validation.adapters import ORACLE_VERSIONS, oracle_command
 
-SPEC = importlib.util.spec_from_file_location(
-    "cross_validate", Path(__file__).with_name("cross-validate.py")
-)
-cv = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = cv
-SPEC.loader.exec_module(cv)
-FIXTURE = Path(__file__).resolve().parent.parent / "tests" / "inputs" / "Simple.cgt"
+REPO = Path(__file__).resolve().parents[1]
 
 
-def result(name, gain="10", **kwargs):
-    years = [cv.TaxYearResult("2024/25", Decimal(gain), Decimal("0"))]
-    return cv.CalculatorResult(name, years, **kwargs)
+def oracle_data(name: str, gain: str = "-19.86") -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "oracle": {"name": name, "version": ORACLE_VERSIONS[name]},
+        "disposals": [
+            {
+                "date": "2018-08-28",
+                "ticker": "GB00B41YBW71",
+                "period": "2018/19",
+                "quantity": "10",
+                "gross_proceeds": "46.70",
+                "proceeds": "34.20",
+                "allowable_cost": "54.07",
+                "gain_or_loss": gain,
+                "matches": [
+                    {
+                        "rule": "SameDay",
+                        "quantity": "10",
+                        "acquisition_date": "2018-08-28",
+                    }
+                ],
+            }
+        ],
+        "holdings": [],
+        "income": [
+            {"period": "2018/19", "dividend_income": "0", "dividend_tax_paid": "0"}
+        ],
+        "capabilities": {
+            "compared": ["disposals", "matches", "holdings", "income"],
+            "unavailable": {},
+        },
+    }
 
 
-class CalculatorFailureTests(unittest.TestCase):
-    def run_main(self, calc, oracle, require_oracle="1"):
-        output = io.StringIO()
-        with (
-            patch.object(sys, "argv", ["cross-validate.py", str(FIXTURE)]),
-            patch.dict(os.environ, {"CGT_REQUIRE_CGTCALC": require_oracle}),
-            patch.object(cv, "run_cgt_tool", return_value=result("cgt-tool")),
-            patch.object(cv, "run_cgt_calc", return_value=calc),
-            patch.object(cv, "run_cgtcalc", return_value=oracle),
-            redirect_stdout(output),
-        ):
-            code = cv.main()
-        return code, output.getvalue()
+def oracle_process(data: dict[str, object]) -> list[str]:
+    identity = {**data, "disposals": [], "holdings": [], "income": []}
+    return [
+        sys.executable,
+        "-c",
+        f"import sys; print({json.dumps(identity)!r} if '--identity' in sys.argv else {json.dumps(data)!r})",
+    ]
 
-    def test_failed_cgt_calc_process_is_not_a_zero_result(self):
-        failed = subprocess.CompletedProcess([], 1, "", "invalid input")
-        with patch.object(cv, "run", return_value=failed):
-            with self.assertRaisesRegex(RuntimeError, "exited 1"):
-                cv.run_cgt_calc_year(FIXTURE, 2024)
 
-    def test_missing_cgt_calc_summary_is_an_error(self):
-        for output in ("", "Capital gain: £0.00"):
-            with self.subTest(output=output):
-                completed = subprocess.CompletedProcess([], 0, output, "")
-                with patch.object(cv, "run", return_value=completed):
-                    with self.assertRaisesRegex(ValueError, "gain/loss summary"):
-                        cv.run_cgt_calc_year(FIXTURE, 2024)
+def tool_process(report: dict[str, object]) -> list[str]:
+    transactions = report.get("transactions", [])
+    return [
+        sys.executable,
+        "-c",
+        f"import sys; print({json.dumps(transactions)!r} if 'parse' in sys.argv else {json.dumps(report)!r})",
+    ]
 
-    def test_completed_zero_summary_is_valid(self):
-        completed = subprocess.CompletedProcess(
-            [], 0, "Capital gain: £0.00\nCapital loss: £0.00", ""
+
+class RunnerPolicyTests(unittest.TestCase):
+    def run_validation(
+        self, data: dict[str, dict[str, object]]
+    ) -> tuple[int, dict[str, object], str, bool]:
+        report = json.loads(
+            (REPO / "tests/json/Simple.json").read_text(encoding="utf-8")
         )
-        with patch.object(cv, "run", return_value=completed):
-            year = cv.run_cgt_calc_year(FIXTURE, 2024)
-        self.assertEqual((year.gain, year.loss), (Decimal(0), Decimal(0)))
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = Path(directory) / "evidence"
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                patch.object(
+                    cli, "resolve_cgt_tool", return_value=tool_process(report)
+                ),
+                patch.object(
+                    cli,
+                    "oracle_command",
+                    side_effect=lambda name, _path: oracle_process(data[name]),
+                ),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                code = cli.main(
+                    [
+                        str(REPO / "tests/inputs/Simple.cgt"),
+                        "--artifacts",
+                        str(artifacts),
+                    ]
+                )
+            results = json.loads(
+                (artifacts / "results.json").read_text(encoding="utf-8")
+            )
+            bundles = (
+                list((artifacts / "cases").glob("*/case.json"))
+                if (artifacts / "cases").exists()
+                else []
+            )
+            return code, results, stdout.getvalue() + stderr.getvalue(), bool(bundles)
 
-    def test_no_supported_transactions_is_an_applicability_skip(self):
-        with (
-            patch.object(cv, "has_unsupported_ops", return_value=False),
-            patch.object(cv, "convert", side_effect=cv.ConversionEmpty),
-        ):
-            outcome = cv.run_cgt_calc(FIXTURE)
-        self.assertTrue(outcome.skipped)
+    def test_either_oracles_one_penny_difference_fails_despite_other_agreeing(
+        self,
+    ) -> None:
+        for differing in ORACLE_VERSIONS:
+            with self.subTest(differing=differing):
+                data = {
+                    name: oracle_data(name, "-19.85" if name == differing else "-19.86")
+                    for name in ORACLE_VERSIONS
+                }
+                code, results, output, bundled = self.run_validation(data)
+                self.assertEqual(code, 1)
+                self.assertEqual(results["outcome"], "FAIL")
+                self.assertIn("gain_or_loss", output)
+                self.assertIn("0.01", output)
+                self.assertTrue(bundled)
 
-    def test_zero_quantity_accumulation_is_not_sent_to_cgtcalc(self):
-        spec = importlib.util.spec_from_file_location(
-            "convert_to_cgtcalc", Path(__file__).with_name("convert-to-cgtcalc.py")
-        )
-        converter = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(converter)
-        transaction = {
-            "action": "ACCUMULATION", "date": "2024-01-01", "ticker": "TEST",
-            "amount": "0.00", "total_value": {"amount": "15", "currency": "GBP"},
+    def test_malformed_calculator_output_is_not_an_empty_success(self) -> None:
+        data = {name: oracle_data(name) for name in ORACLE_VERSIONS}
+        data["cgt-calc"]["disposals"] = [{}]
+        code, results, output, bundled = self.run_validation(data)
+        self.assertEqual(code, 1)
+        self.assertEqual(results["outcome"], "FAIL")
+        self.assertIn("error", output.lower())
+        self.assertTrue(bundled)
+
+    def test_missing_required_binary_writes_run_level_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = Path(directory) / "evidence"
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                patch.dict(
+                    "os.environ", {"CGT_TOOL_BIN": str(Path(directory) / "missing")}
+                ),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                code = cli.main(
+                    [
+                        str(REPO / "tests/inputs/Simple.cgt"),
+                        "--artifacts",
+                        str(artifacts),
+                    ]
+                )
+            results = json.loads(
+                (artifacts / "results.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(code, 1)
+            self.assertEqual(results["outcome"], "FAIL")
+            self.assertIn("Required executable", stderr.getvalue())
+            self.assertTrue(results["errors"])
+
+    def test_empty_results_cannot_complete_a_comparison(self) -> None:
+        empty_tool: dict[str, object] = {
+            "tax_years": [],
+            "holdings": [],
+            "transactions": [],
         }
-        with patch.object(converter, "run_parse", return_value=[transaction]):
-            self.assertEqual(converter.convert_to_cgtcalc(FIXTURE), [])
-
-    def test_failed_or_unparsed_cgtcalc_is_not_an_applicability_skip(self):
-        for code, output in ((1, "fatal error"), (0, "unexpected output")):
-            with self.subTest(code=code):
-                completed = subprocess.CompletedProcess([], code, output, "")
-                with (
-                    patch.object(cv, "find_cgtcalc", return_value=Path("/tmp/cgtcalc")),
-                    patch.object(cv, "has_foreign_currency", return_value=False),
-                    patch.object(cv, "convert", return_value="BUY 01/01/2024 TEST 1 1 0"),
-                    patch.object(cv, "run", return_value=completed),
-                ):
-                    outcome = cv.run_cgtcalc(FIXTURE)
-                self.assertIsNotNone(outcome.error)
-                self.assertFalse(outcome.skipped)
-
-    def test_authoritative_error_fails_the_run(self):
-        code, output = self.run_main(
-            result("cgt-calc"), result("cgtcalc", error="summary cannot be parsed")
-        )
-        self.assertEqual(code, 1)
-        self.assertIn("ERROR (cgtcalc)", output)
-        self.assertNotIn("All validations passed", output)
-
-    def test_optional_calculator_error_fails_the_run(self):
-        code, _ = self.run_main(
-            result("cgt-calc", error="process failed"), result("cgtcalc")
-        )
-        self.assertEqual(code, 1)
-
-    def test_discrepancy_requires_an_authoritative_match(self):
-        skipped = result("cgtcalc", error="unsupported", skipped=True)
-        code, _ = self.run_main(result("cgt-calc", gain="30"), skipped, "0")
-        self.assertEqual(code, 1)
-        code, _ = self.run_main(result("cgt-calc", gain="30"), result("cgtcalc"))
-        self.assertEqual(code, 0)
-
-    def test_skipped_calculators_do_not_count_as_a_comparison(self):
-        code, _ = self.run_main(
-            result("cgt-calc", error="unsupported", skipped=True),
-            result("cgtcalc", error="unsupported", skipped=True),
-            "0",
-        )
-        self.assertEqual(code, 1)
-
-    def test_offline_mode_still_requires_an_actual_comparison(self):
-        missing = result("cgtcalc", error="not built", skipped=True, oracle_missing=True)
-        code, _ = self.run_main(result("cgt-calc"), missing)
-        self.assertEqual(code, 1)
-        code, _ = self.run_main(result("cgt-calc"), missing, "0")
-        self.assertEqual(code, 0)
-
-
-class BinarySelectionTests(unittest.TestCase):
-    def test_explicit_binary_override_is_one_command_token(self):
-        with patch.dict(os.environ, {"CGT_TOOL_BIN": "/tmp/my build/cgt-tool"}):
-            self.assertEqual(cgt_parse.find_cgt_tool(), ["/tmp/my build/cgt-tool"])
-
-    def test_newest_build_comes_from_the_script_repository(self):
+        data = {
+            name: {**oracle_data(name), "disposals": [], "holdings": [], "income": []}
+            for name in ORACLE_VERSIONS
+        }
         with tempfile.TemporaryDirectory() as directory:
-            repo = Path(directory)
-            name = "cgt-tool.exe" if os.name == "nt" else "cgt-tool"
-            debug = repo / "target" / "debug" / name
-            release = repo / "target" / "release" / name
-            for path, timestamp in ((debug, 200), (release, 100)):
-                path.parent.mkdir(parents=True)
-                path.write_text("test binary")
-                os.utime(path, (timestamp, timestamp))
+            output = io.StringIO()
             with (
-                patch.object(cgt_parse, "REPO", repo),
-                patch.dict(os.environ, {"CGT_TOOL_BIN": ""}),
-                patch.object(subprocess, "run", side_effect=AssertionError("PATH lookup")),
+                patch.object(
+                    cli, "resolve_cgt_tool", return_value=tool_process(empty_tool)
+                ),
+                patch.object(
+                    cli,
+                    "oracle_command",
+                    side_effect=lambda name, _path: oracle_process(data[name]),
+                ),
+                redirect_stdout(output),
+                redirect_stderr(output),
             ):
-                self.assertEqual(cgt_parse.find_cgt_tool(), [str(debug)])
+                code = cli.main(
+                    [str(REPO / "tests/inputs/Simple.cgt"), "--artifacts", directory]
+                )
+            self.assertEqual(code, 1)
+            self.assertIn("zero substantive", output.getvalue())
+            self.assertIn("NO INDEPENDENT COMPARISON", output.getvalue())
 
-    def test_missing_build_uses_this_repository_manifest(self):
+    def test_broken_invariant_is_persisted_and_reproduced_by_replay(self) -> None:
+        report = json.loads(
+            (REPO / "tests/json/Simple.json").read_text(encoding="utf-8")
+        )
+        report["tax_years"][0]["net_gain"] = "-19.85"
         with tempfile.TemporaryDirectory() as directory:
-            repo = Path(directory)
+            artifacts = Path(directory) / "original"
+            output = io.StringIO()
             with (
-                patch.object(cgt_parse, "REPO", repo),
-                patch.dict(os.environ, {"CGT_TOOL_BIN": ""}),
-                patch.object(subprocess, "run", side_effect=AssertionError("PATH lookup")),
+                patch.object(
+                    cli, "resolve_cgt_tool", return_value=tool_process(report)
+                ),
+                patch.object(
+                    cli,
+                    "oracle_command",
+                    side_effect=lambda name, _path: oracle_process(oracle_data(name)),
+                ),
+                redirect_stdout(output),
+                redirect_stderr(output),
             ):
-                command = cgt_parse.find_cgt_tool()
-            self.assertEqual(command[:3], ["cargo", "run", "--quiet"])
-            self.assertEqual(command[3:5], ["--manifest-path", str(repo / "Cargo.toml")])
+                code = cli.main(
+                    [
+                        str(REPO / "tests/inputs/Simple.cgt"),
+                        "--artifacts",
+                        str(artifacts),
+                    ]
+                )
+                bundle = next((artifacts / "cases").iterdir())
+                replay_code = cli.main(
+                    [
+                        "--replay",
+                        str(bundle),
+                        "--artifacts",
+                        str(Path(directory) / "replay"),
+                    ]
+                )
+            self.assertEqual((code, replay_code), (1, 1))
+            original = json.loads(
+                (artifacts / "results.json").read_text(encoding="utf-8")
+            )
+            replay = json.loads(
+                (Path(directory) / "replay/results.json").read_text(encoding="utf-8")
+            )
+            for result in (original, replay):
+                findings = result["cases"][0]["findings"]
+                self.assertTrue(
+                    any(
+                        item["field"].endswith("/net_gain")
+                        and item["kind"] == "difference"
+                        for item in findings
+                    )
+                )
+            manifest = json.loads((bundle / "case.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                manifest["input_sha256"],
+                cli.sha256((bundle / "input.cgt").read_bytes()),
+            )
 
+    def test_all_unsupported_selected_oracles_fail_coverage(self) -> None:
+        report = json.loads(
+            (REPO / "tests/json/WithAssetEventsBB.json").read_text(encoding="utf-8")
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output = io.StringIO()
+            with (
+                patch.object(
+                    cli, "resolve_cgt_tool", return_value=tool_process(report)
+                ),
+                patch.object(
+                    cli,
+                    "oracle_command",
+                    side_effect=lambda name, _path: oracle_process(oracle_data(name)),
+                ),
+                redirect_stdout(output),
+                redirect_stderr(output),
+            ):
+                code = cli.main(
+                    [
+                        str(REPO / "tests/inputs/WithAssetEventsBB.cgt"),
+                        "--oracles",
+                        "cgt-calc",
+                        "--artifacts",
+                        directory,
+                    ]
+                )
+            self.assertEqual(code, 1)
+            result = json.loads(
+                (Path(directory) / "results.json").read_text(encoding="utf-8")
+            )
+            self.assertTrue(
+                all(
+                    count["completed"] == 0
+                    for count in result["summary"]["cgt-calc"].values()
+                )
+            )
+            self.assertIn("zero substantive", output.getvalue())
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_random_trades_cannot_claim_missing_income_motif_coverage(self) -> None:
+        from cross_validation.models import Capabilities
+
+        case = cli.CaseResult("generated", "generated/v1/2119/10/cash_income", "a" * 64)
+        case.metadata = {"seed": 2119, "cycle": 0, "family": "cash_income"}
+        case.capabilities["cgtcalc"] = Capabilities(
+            frozenset(("disposals", "matches", "holdings")),
+            {"income": "Cash income is unavailable"},
+        )
+        case.checks["cgtcalc"] = {
+            group: cli.Counts(completed=1)
+            for group in ("disposals", "matches", "holdings", "income")
+        }
+        coverage, _errors = cli.check_generated_coverage(
+            [case], ["cgtcalc"], [(2119, 0)]
+        )
+        income = next(row for row in coverage if row["family"] == "cash_income")
+        self.assertEqual(income["outcome"], "unsupported")
+        self.assertIn("Cash income", str(income["reason"]))
+
+    def test_random_trades_cannot_replace_a_missing_capital_motif(self) -> None:
+        from cross_validation.adapters import decode_oracle_report, decode_tool_report
+        from cross_validation.models import Capabilities, OracleIdentity
+
+        case = cli.CaseResult("generated", "generated/v1/2119/0/pool", "a" * 64)
+        case.metadata = {"seed": 2119, "cycle": 0, "family": "pool"}
+        case.capabilities["cgtcalc"] = Capabilities(
+            frozenset(("disposals", "matches", "holdings", "income")), {}
+        )
+        case.checks["cgtcalc"] = {
+            group: cli.Counts(completed=1)
+            for group in ("disposals", "matches", "holdings", "income")
+        }
+        tool = json.loads((REPO / "tests/json/Simple.json").read_text(encoding="utf-8"))
+        case.reports["cgt-tool"] = decode_tool_report(tool)
+        case.reports["cgtcalc"] = decode_oracle_report(
+            oracle_data("cgtcalc"),
+            OracleIdentity("cgtcalc", ORACLE_VERSIONS["cgtcalc"]),
+        )
+        coverage, errors = cli.check_generated_coverage(
+            [case], ["cgtcalc"], [(2119, 0)]
+        )
+        pool = next(row for row in coverage if row["family"] == "pool")
+        self.assertEqual(pool["outcome"], "error")
+        self.assertTrue(any("pool/cgtcalc" in error for error in errors))
+
+    def test_python_only_replay_without_swift_preserves_selection_and_quoted_paths(
+        self,
+    ) -> None:
+        report = json.loads(
+            (REPO / "tests/json/Simple.json").read_text(encoding="utf-8")
+        )
+
+        def oracle(name: str, swift: Path | None) -> list[str]:
+            if name == "cgt-calc":
+                return oracle_process(oracle_data(name))
+            return oracle_command(name, swift)
+
+        with tempfile.TemporaryDirectory(prefix="replay 'space ") as directory:
+            artifacts = Path(directory) / "original evidence"
+            output = io.StringIO()
+            with (
+                patch.object(
+                    cli, "resolve_cgt_tool", return_value=tool_process(report)
+                ),
+                patch.object(cli, "oracle_command", side_effect=oracle),
+                patch.dict(
+                    "os.environ",
+                    {"CGT_SWIFT_ORACLE_BIN": str(Path(directory) / "absent swift")},
+                ),
+                redirect_stdout(output),
+                redirect_stderr(output),
+            ):
+                original_code = cli.main(
+                    [
+                        str(REPO / "tests/inputs/Simple.cgt"),
+                        "--oracles",
+                        "cgt-calc",
+                        "--artifacts",
+                        str(artifacts),
+                    ]
+                )
+                original = json.loads(
+                    (artifacts / "results.json").read_text(encoding="utf-8")
+                )
+                bundle = Path(original["cases"][0]["bundle_path"])
+                saved_command = shlex.split(original["cases"][0]["replay_command"])
+                replay_dir = Path(directory) / "replayed evidence"
+                direct_code = cli.main(
+                    ["--replay", str(bundle), "--artifacts", str(replay_dir)]
+                )
+                command_code = cli.main(
+                    [
+                        *saved_command[2:],
+                        "--artifacts",
+                        str(Path(directory) / "command replay"),
+                    ]
+                )
+            self.assertEqual(
+                (original_code, direct_code, command_code), (0, 0, 0), output.getvalue()
+            )
+            replayed = json.loads(
+                (replay_dir / "results.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(set(replayed["summary"]), {"cgt-calc"})
+            self.assertEqual(
+                replayed["summary"]["cgt-calc"]["disposals"]["completed"], 1
+            )
+            self.assertEqual(
+                replayed["cases"][0]["findings"], original["cases"][0]["findings"]
+            )
+            manifest = json.loads((bundle / "case.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                manifest["oracle_versions"], {"cgt-calc": ORACLE_VERSIONS["cgt-calc"]}
+            )
+
+    def test_same_input_records_replay_their_own_swift_override(self) -> None:
+        report = json.loads(
+            (REPO / "tests/json/Simple.json").read_text(encoding="utf-8")
+        )
+
+        def oracle(name: str, swift: Path | None) -> list[str]:
+            return (
+                oracle_process(oracle_data(name))
+                if name == "cgt-calc"
+                else oracle_command(name, swift)
+            )
+
+        with tempfile.TemporaryDirectory(prefix="bridge 'space ") as directory:
+            artifacts = Path(directory) / "shared evidence"
+            bridge = Path(directory) / "custom bridge"
+            data = oracle_data("cgtcalc")
+            identity = {**data, "disposals": [], "holdings": [], "income": []}
+            bridge.write_text(
+                f"#!{sys.executable}\nimport sys\nprint({json.dumps(identity)!r} if '--identity' in sys.argv else {json.dumps(data)!r})\n",
+                encoding="utf-8",
+            )
+            bridge.chmod(0o755)
+            output = io.StringIO()
+            with (
+                patch.object(
+                    cli, "resolve_cgt_tool", return_value=tool_process(report)
+                ),
+                patch.object(cli, "oracle_command", side_effect=oracle),
+                patch.dict(
+                    "os.environ",
+                    {"CGT_SWIFT_ORACLE_BIN": str(Path(directory) / "absent bridge")},
+                ),
+                redirect_stdout(output),
+                redirect_stderr(output),
+            ):
+                python_code = cli.main(
+                    [
+                        str(REPO / "tests/inputs/Simple.cgt"),
+                        "--oracles",
+                        "cgt-calc",
+                        "--artifacts",
+                        str(artifacts),
+                    ]
+                )
+                swift_code = cli.main(
+                    [
+                        str(REPO / "tests/inputs/Simple.cgt"),
+                        "--oracles",
+                        "cgtcalc",
+                        "--swift-oracle",
+                        str(bridge),
+                        "--artifacts",
+                        str(artifacts),
+                    ]
+                )
+                swift_result = json.loads(
+                    (artifacts / "results.json").read_text(encoding="utf-8")
+                )
+                bundle = Path(swift_result["cases"][0]["bundle_path"])
+                saved_command = shlex.split(swift_result["cases"][0]["replay_command"])
+                replay_dir = Path(directory) / "swift replay"
+                direct_code = cli.main(
+                    ["--replay", str(bundle), "--artifacts", str(replay_dir)]
+                )
+                command_code = cli.main(
+                    [
+                        *saved_command[2:],
+                        "--artifacts",
+                        str(Path(directory) / "command replay"),
+                    ]
+                )
+            self.assertEqual(
+                (python_code, swift_code, direct_code, command_code),
+                (0, 0, 0, 0),
+                output.getvalue(),
+            )
+            replayed = json.loads(
+                (replay_dir / "results.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(set(replayed["summary"]), {"cgtcalc"})
+            self.assertEqual(
+                replayed["summary"]["cgtcalc"]["disposals"]["completed"], 1
+            )
+            self.assertEqual(
+                replayed["cases"][0]["findings"], swift_result["cases"][0]["findings"]
+            )
+            self.assertEqual(
+                replayed["run"]["oracles"]["cgtcalc"]["command"],
+                [str(bridge.resolve())],
+            )

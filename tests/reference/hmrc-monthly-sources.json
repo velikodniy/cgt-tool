@@ -1,0 +1,270 @@
+{
+  "schema_version": 1,
+  "rate_convention": "currency units per GBP",
+  "sources": [
+    {
+      "month": "2020-05",
+      "url": "http://www.hmrc.gov.uk/softwaredevelopers/rates/exrates-monthly-0520.xml",
+      "source": "primary",
+      "sha256": "5803cf03e081c0cabdb84b5e59f665427161a27a2466ffc379b4bcaf8d22c497"
+    },
+    {
+      "month": "2020-06",
+      "url": "http://www.hmrc.gov.uk/softwaredevelopers/rates/exrates-monthly-0620.xml",
+      "source": "primary",
+      "sha256": "19cd1153caa18619e503d4bccc9c5549602a1e771ef383314f86732b7129819f"
+    },
+    {
+      "month": "2020-08",
+      "url": "http://www.hmrc.gov.uk/softwaredevelopers/rates/exrates-monthly-0820.xml",
+      "source": "primary",
+      "sha256": "db4f1eaf76c49cd32c91df76059e70828336e54d281f4b8dc386b622492d28cd"
+    },
+    {
+      "month": "2020-09",
+      "url": "http://www.hmrc.gov.uk/softwaredevelopers/rates/exrates-monthly-0920.xml",
+      "source": "primary",
+      "sha256": "4284662e1cf637343da672738d34d057179a2373a0527408d3d51ad81aac125d"
+    },
+    {
+      "month": "2020-11",
+      "url": "http://www.hmrc.gov.uk/softwaredevelopers/rates/exrates-monthly-1120.xml",
+      "source": "primary",
+      "sha256": "cd377d3b81b57077a6923f6c752eecaa78fed9a4b8715ace51aaf82123b1e2e7"
+    },
+    {
+      "month": "2021-02",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2021-02.xml",
+      "source": "primary",
+      "sha256": "3b5e6f088c7e5cde61c66dfa515450b80f1daf5cb65ce1e5b998419e4566fc5e"
+    },
+    {
+      "month": "2021-05",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2021-05.xml",
+      "source": "primary",
+      "sha256": "c355e17b7eeea7a1f37608140f29404137e54948d2435d4395b784324fcfe1ed"
+    },
+    {
+      "month": "2021-06",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2021-06.xml",
+      "source": "primary",
+      "sha256": "55f94b98da5a4c5374a4f1a6d8621fe0edc346d0d806f62d145d83ee8dbf8e7e"
+    },
+    {
+      "month": "2021-08",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2021-08.xml",
+      "source": "primary",
+      "sha256": "5cefd315d20fb1c69eab066bb1fa06086c3351295a1ff95aa86183a58e31af79"
+    },
+    {
+      "month": "2021-11",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2021-11.xml",
+      "source": "primary",
+      "sha256": "a2c74cfc8909a24f587aa5fb495916dfc099756966013fb6eed0ed726057ae19"
+    },
+    {
+      "month": "2022-02",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-02.xml",
+      "source": "primary",
+      "sha256": "9988b95402c5cccfa37ef90d9640706e4b4d3297e77a405822fca92eafbef256"
+    },
+    {
+      "month": "2022-04",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-04.xml",
+      "source": "primary",
+      "sha256": "b9c8f6f482285b736bfb42a86c9202fb4ccb265d0d34d0eb3ea6e1a9ef06deac"
+    },
+    {
+      "month": "2022-05",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-05.xml",
+      "source": "primary",
+      "sha256": "c97b77a0d2980e5c88210314ca5b33c393b9ba4b87023f2aecb9e8c8243ca61e"
+    },
+    {
+      "month": "2022-06",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-06.xml",
+      "source": "primary",
+      "sha256": "5398912658ccc6eb816f7908a2b97e233e3e1d3b5e7dfffc29a3d3298c33691b"
+    },
+    {
+      "month": "2022-07",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-07.xml",
+      "source": "primary",
+      "sha256": "896237e4b19a97d6b2a372e4a54cdaf56fdf38f50193dda8e353a9fa58e20a5a"
+    },
+    {
+      "month": "2022-08",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-08.xml",
+      "source": "primary",
+      "sha256": "3bc0a19c6a3c7e5b0c41731024a0c9349b237df6f1bc238f0ce0838d71fd99f9"
+    },
+    {
+      "month": "2022-09",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-09.xml",
+      "source": "primary",
+      "sha256": "ea4f081d06ff94b7ee1153796fe25d81835f2dbcaf7b488bf09ba7b006f4bfa8"
+    },
+    {
+      "month": "2022-10",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-10.xml",
+      "source": "primary",
+      "sha256": "6dee2930e95761d548da4ee7eccad9b7d80b6f1e0a73b4c9634c0be4cb160033"
+    },
+    {
+      "month": "2022-11",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-11.xml",
+      "source": "primary",
+      "sha256": "14c643fe9f9293777bfb0121c34d65f2fd04e6e24184b34c51368653c96bbb68"
+    },
+    {
+      "month": "2022-12",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2022-12.xml",
+      "source": "primary",
+      "sha256": "985508cc71527e53793e9d708cf8386af4e05c0fe186633a50c548f4285d7e3a"
+    },
+    {
+      "month": "2023-01",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-01.xml",
+      "source": "primary",
+      "sha256": "a2d81308748d226841db8fd47e808d31ff5a04f71fd158914cab7d1fba740aab"
+    },
+    {
+      "month": "2023-02",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-02.xml",
+      "source": "primary",
+      "sha256": "0f0c1a862fda3aceb55b25f32f87e74c1f6adc98585b1e9f334510896182f4bf"
+    },
+    {
+      "month": "2023-03",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-03.xml",
+      "source": "primary",
+      "sha256": "54020abbec2a78b98420f490232e2ab8ff120f92a01509711799ad8800eb2aba"
+    },
+    {
+      "month": "2023-04",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-04.xml",
+      "source": "primary",
+      "sha256": "f070b3396f8771acff9dd360913977569cc47053e871603ece97f068a21de9ff"
+    },
+    {
+      "month": "2023-05",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-05.xml",
+      "source": "primary",
+      "sha256": "0376fa1a6c25421fdf54adf8f0fddc2138e0896e5b2f8253357d6d6e2b35f3d2"
+    },
+    {
+      "month": "2023-06",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-06.xml",
+      "source": "primary",
+      "sha256": "8164c6d915992b4deff12c1d7d9e33b04683a77df859211dfe6b841f853b769f"
+    },
+    {
+      "month": "2023-07",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-07.xml",
+      "source": "primary",
+      "sha256": "61bf131a799b6fae32cd9ee539bf26670937987405b97e3ac14ea13a7534025d"
+    },
+    {
+      "month": "2023-08",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-08.xml",
+      "source": "primary",
+      "sha256": "fe7bda030160ab1e2721e17c7e0a976bf8de822e119954efa6f84f3907c210de"
+    },
+    {
+      "month": "2023-09",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-09.xml",
+      "source": "primary",
+      "sha256": "456e3558da3432886639832888dafc43a49094cc774644a187c0a57bfd9e34b5"
+    },
+    {
+      "month": "2023-10",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-10.xml",
+      "source": "primary",
+      "sha256": "8e72f760c4c1e947276137e24a933592303f769c296b0f312b2a660da1d7b9ba"
+    },
+    {
+      "month": "2023-11",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-11.xml",
+      "source": "primary",
+      "sha256": "187fe87dd87fc1a3bc56a127d2ccd83533023d10907e470f3e01a701b79fe101"
+    },
+    {
+      "month": "2023-12",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2023-12.xml",
+      "source": "primary",
+      "sha256": "7d5c235ab70311d2ed7a711b3bffe89cdee365c4bcd1e83c41427fa1d8a30481"
+    },
+    {
+      "month": "2024-01",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-01.xml",
+      "source": "primary",
+      "sha256": "1dc7b01dcea6d81e6606b143244a856b27068007a6083f67b8a21134aa6364bd"
+    },
+    {
+      "month": "2024-02",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-02.xml",
+      "source": "primary",
+      "sha256": "b83df30fdd0a52cdb62790d0fdbcd136ced848118cbc930843184d9253513b3e"
+    },
+    {
+      "month": "2024-03",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-03.xml",
+      "source": "primary",
+      "sha256": "bad5f1aba3f86e75e969a8e85032646e955388253677b246b545b246e39251bd"
+    },
+    {
+      "month": "2024-04",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-04.xml",
+      "source": "primary",
+      "sha256": "ea00c37d3b5972fc6f566fe95305d1b46f5a76988e7c846b53598211350340ed"
+    },
+    {
+      "month": "2024-05",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-05.xml",
+      "source": "primary",
+      "sha256": "9d284593019b66f860eb4b4d5e4a1ff3d0145157b36bfcbff03616684aa1f6be"
+    },
+    {
+      "month": "2024-06",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-06.xml",
+      "source": "primary",
+      "sha256": "39a7d8aa7b45d80f8f151df2daf1ef62b82a538cbf37a783421680ccd9e707e4"
+    },
+    {
+      "month": "2024-07",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-07.xml",
+      "source": "primary",
+      "sha256": "25204e0caaef18ca464eb17e6726a84fec36aa22a77f56c390ad9e2c566c0907"
+    },
+    {
+      "month": "2024-08",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-08.xml",
+      "source": "primary",
+      "sha256": "fe943bf7efffeb04a6e8cf3e7dcc9c968a2cebe9475c3dc72df48a4064fcecae"
+    },
+    {
+      "month": "2024-09",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-09.xml",
+      "source": "primary",
+      "sha256": "aaf4cfece840ae589f924e488b9c696599ab78f41e97428a65066a641a4b5c2a"
+    },
+    {
+      "month": "2024-10",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-10.xml",
+      "source": "primary",
+      "sha256": "cc74cad8b97981b1ba02b4ad92fcd881131ddf4fc321ad8386f4cea25df83635"
+    },
+    {
+      "month": "2024-11",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-11.xml",
+      "source": "primary",
+      "sha256": "fdbbbe06c296d2d5ce62edbf157fc2f3ed496fad7947d16817f8f1db518a3414"
+    },
+    {
+      "month": "2024-12",
+      "url": "https://www.trade-tariff.service.gov.uk/uk/api/exchange_rates/files/monthly_xml_2024-12.xml",
+      "source": "primary",
+      "sha256": "30422573d78f27c34fd0e258e152e14401d1f9feff07ba247df887c8c8d14da1"
+    }
+  ]
+}

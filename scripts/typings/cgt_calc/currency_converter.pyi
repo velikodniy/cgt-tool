@@ -1,0 +1,13 @@
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Protocol
+
+class Session(Protocol):
+    def request(self, method: str, url: str, **kwargs: object) -> object: ...
+    def get(self, url: str, **kwargs: object) -> object: ...
+    def post(self, url: str, **kwargs: object) -> object: ...
+
+class CurrencyConverter:
+    session: Session
+    def __init__(self, exchange_rates_file: Path | None = None, initial_data: dict[date, dict[str, Decimal]] | None = None) -> None: ...
