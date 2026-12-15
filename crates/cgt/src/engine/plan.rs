@@ -428,7 +428,8 @@ impl<'s> Planner<'s> {
         // (docs/spec.md: a same-day sell exceeding the acquisition reserves only
         // what was bought).
         let shield = self.stream.same_day_sold(buy_event).min(buy_quantity);
-        let mut available = Quantity::from(buy_quantity - shield);
+        let mut available = Quantity::from(buy_quantity);
+        available.subtract(&Quantity::from(shield));
         available.subtract(&already_reserved);
         available.max(Quantity::default())
     }
@@ -484,6 +485,28 @@ mod tests {
             })
             .map(|event| event.id)
             .expect("buy event present")
+    }
+
+    #[test]
+    fn smallest_same_day_sale_is_reserved_before_earlier_claims() {
+        let (_, plan) = stream_and_plan(
+            "2024-01-01 BUY ABC 8 @ 1\n\
+             2024-02-01 SELL ABC 8 @ 2\n\
+             2024-02-02 BUY ABC 8 @ 1\n\
+             2024-02-02 SELL ABC 0.0000000000000000000000000001 @ 2\n",
+        );
+        let tiny = Quantity::from(dec!(0.0000000000000000000000000001));
+        assert_eq!(
+            plan.disposals[0]
+                .section_104
+                .as_ref()
+                .map(|leg| &leg.quantity),
+            Some(&tiny)
+        );
+        assert_eq!(
+            plan.disposals[1].same_day.as_ref().map(|leg| &leg.quantity),
+            Some(&tiny)
+        );
     }
 
     #[test]

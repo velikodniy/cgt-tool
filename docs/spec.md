@@ -87,6 +87,7 @@ Each ticker has a separate pool.
 Same Day matching combines all purchases and all sales for each date and ticker.
 Unrelated transactions between those rows do not split the groups.
 The matched quantity is the smaller group total, and excess sales continue to the next rule.
+If the exact combined quantity does not fit a decimal, normalization rejects the group instead of dropping shares.
 
 Bed & Breakfast matches later purchases chronologically.
 Day D+30 is inside the window, and D+31 is outside it.
@@ -110,6 +111,8 @@ This product restriction excludes short sales.
 `UNSPLIT` divides quantities by its ratio without changing total cost.
 These reorganizations do not count as acquisitions or disposals for matching.
 Split ratios also apply across the 30-day window, with exact quantities preserved until conversion to public decimals.
+Each reported match quantity is the difference between consecutive cumulative quantities rounded to the available decimal precision.
+If a positive match cannot be represented as a positive decimal difference, calculation fails.
 The whole-share restriction for `UNSPLIT` applies to actual holdings, not the tax pool.
 
 `CAPRETURN` reduces the existing pool cost by `TOTAL − FEES`, after currency conversion.

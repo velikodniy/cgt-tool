@@ -60,3 +60,37 @@ fn consecutive_inverse_ratios_cancel_exactly() -> Result<(), Box<dyn std::error:
     );
     Ok(())
 }
+
+#[test]
+fn three_split_rebuys_reconcile_to_one_share() -> Result<(), Box<dyn std::error::Error>> {
+    let transactions = cgt::dsl::parse(include_str!("../../../tests/renderers/thirds.cgt"))?;
+    let report = calculate(&transactions, None, None, &Config::embedded()?)?;
+    let sale = &report.tax_years[0].disposals[0];
+    assert_eq!(sale.total_allowable_cost(), dec!(15));
+    assert_eq!(
+        sale.legs
+            .iter()
+            .map(|leg| leg.quantity)
+            .sum::<rust_decimal::Decimal>(),
+        dec!(1)
+    );
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/renderers/thirds.json"))?;
+    assert_eq!(serde_json::to_value(sale)?, expected);
+    Ok(())
+}
+
+#[test]
+fn merging_same_day_sales_cannot_hide_an_oversale() -> Result<(), Box<dyn std::error::Error>> {
+    let transactions = cgt::dsl::parse(
+        "2024-01-01 BUY ABC 8 @ 1\n\
+         2024-02-01 SELL ABC 8 @ 1\n\
+         2024-02-01 SELL ABC 0.0000000000000000000000000001 @ 1\n",
+    )?;
+    assert!(
+        matches!(calculate(&transactions, None, None, &Config::embedded()?),
+        Err(cgt::CgtError::ArithmeticOverflow { operation })
+        if operation.contains("same-day quantity") && operation.contains("ABC"))
+    );
+    Ok(())
+}

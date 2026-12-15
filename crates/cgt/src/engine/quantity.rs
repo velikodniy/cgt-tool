@@ -6,6 +6,7 @@ use num_traits::{Signed, ToPrimitive, Zero};
 use rust_decimal::Decimal;
 
 use crate::error::CgtError;
+use crate::money::exact_add;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Quantity(BigRational);
@@ -113,5 +114,34 @@ impl Quantity {
         Err(CgtError::ArithmeticOverflow {
             operation: "share quantity conversion".into(),
         })
+    }
+}
+
+/// Price with exact quantities, but publish differences between successive
+/// decimal endpoints. Three equal thirds must still explain one whole sale.
+#[derive(Default)]
+pub(super) struct MatchQuantities {
+    cumulative: Quantity,
+    published: Decimal,
+}
+
+impl MatchQuantities {
+    pub(super) fn next(&mut self, leg: &Quantity) -> Result<Decimal, CgtError> {
+        // A rounding carry from the preceding leg must not rescue a quantity
+        // too small to represent on its own.
+        if !leg.is_integer() && leg.0.numer() * (2 * 10_i128.pow(28)) < *leg.0.denom() {
+            return Err(CgtError::ArithmeticOverflow {
+                operation: "share quantity below supported decimal precision".into(),
+            });
+        }
+        self.cumulative.add(leg);
+        let next = self.cumulative.decimal()?;
+        let quantity = exact_add(next, -self.published)
+            .filter(|value| *value > Decimal::ZERO)
+            .ok_or_else(|| CgtError::ArithmeticOverflow {
+                operation: "match quantity outside supported decimal precision".into(),
+            })?;
+        self.published = next;
+        Ok(quantity.normalize())
     }
 }

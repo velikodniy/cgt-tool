@@ -271,6 +271,7 @@ fn price_disposal(
         quantity: Quantity::from(sell_qty),
         cost: trade.fees,
     };
+    let mut quantities = super::quantity::MatchQuantities::default();
     let mut legs: Vec<PricedLeg> = Vec::new();
 
     // 1. Same Day (TCGA92/S105(1)): allocate the merged acquisition cost.
@@ -282,7 +283,7 @@ fn price_disposal(
                 date: sell.date,
                 attempted: sell_qty,
             })?;
-        let quantity = leg.quantity.decimal()?;
+        let quantity = quantities.next(&leg.quantity)?;
         let cost = balance.take(&leg.quantity)?;
         let (gross, net) = proceeds(&leg.quantity, &mut gross_remaining, &mut fees_remaining)?;
         legs.push(PricedLeg {
@@ -308,7 +309,7 @@ fn price_disposal(
                 attempted: sell_qty,
             })?;
         let cost = balance.take(&bnb.quantity_at_buy_scale)?;
-        let quantity = bnb.quantity_at_sell_scale.decimal()?;
+        let quantity = quantities.next(&bnb.quantity_at_sell_scale)?;
         let (gross, net) = proceeds(
             &bnb.quantity_at_sell_scale,
             &mut gross_remaining,
@@ -335,7 +336,7 @@ fn price_disposal(
                     date: sell.date,
                     attempted: sell_qty,
                 })?;
-        let quantity = leg.quantity.decimal()?;
+        let quantity = quantities.next(&leg.quantity)?;
         let cost = pool.take(&leg.quantity)?;
         let (gross, net) = proceeds(&leg.quantity, &mut gross_remaining, &mut fees_remaining)?;
         legs.push(PricedLeg {

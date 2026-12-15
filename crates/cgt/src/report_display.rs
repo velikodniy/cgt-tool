@@ -1,7 +1,6 @@
 //! Prepared values and relevant notes shared by every report renderer.
 
 use chrono::NaiveDate;
-use num_bigint::BigInt;
 use rust_decimal::Decimal;
 use serde::Serialize;
 use thiserror::Error;
@@ -11,6 +10,7 @@ use crate::format::{
     format_price, format_unit_cost, round_money,
 };
 use crate::model::Operation;
+use crate::money::exact_add;
 use crate::report::{Disposal, MatchRule, TaxReport, TaxYearSummary};
 
 /// A complete, immutable display document. Construct it with [`prepare`].
@@ -183,17 +183,6 @@ pub struct ReportNote {
 #[error("Report display failed: arithmetic exceeds the supported range or precision for {context}")]
 pub struct DisplayError {
     context: String,
-}
-
-// Checked decimal addition can reduce its scale and discard fractional digits.
-// Compare the result at a common scale before accepting it as an exact sum.
-fn exact_add(left: Decimal, right: Decimal) -> Option<Decimal> {
-    let sum = left.checked_add(right)?;
-    let scale = left.scale().max(right.scale()).max(sum.scale());
-    let scaled = |value: Decimal| {
-        BigInt::from(value.mantissa()) * BigInt::from(10_u8).pow(scale - value.scale())
-    };
-    (scaled(sum) == scaled(left) + scaled(right)).then_some(sum)
 }
 
 fn exact_sub(left: Decimal, right: Decimal) -> Option<Decimal> {

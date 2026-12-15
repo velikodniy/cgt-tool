@@ -13,7 +13,7 @@ use rust_decimal::Decimal;
 
 use crate::error::CgtError;
 use crate::model::{Operation, Transaction};
-use crate::money::{CurrencyAmount, FxRates, checked};
+use crate::money::{CurrencyAmount, FxRates, checked, exact_add};
 
 /// Position of an event in its [`EventStream`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -347,7 +347,7 @@ fn merge_trades(current: &mut Trade, next: &Trade) -> Result<(), CgtError> {
         "same-day gross total",
     )?;
     current.quantity = checked(
-        current.quantity.checked_add(next.quantity),
+        exact_add(current.quantity, next.quantity),
         "same-day quantity total",
     )?;
     current.fees = checked(current.fees.checked_add(next.fees), "same-day fee total")?;
