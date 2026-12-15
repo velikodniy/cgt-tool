@@ -18,7 +18,7 @@ thiserror = "2.0"
 schemars = { version = "1.2", features = ["rust_decimal1", "chrono04"] }
 toml = "1.2"
 iso_currency = "0.7"
-hmrc-rates = "0.3.6"
+hmrc-rates = "0.3"
 
 [lints]
 workspace = true
