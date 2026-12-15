@@ -26,8 +26,8 @@
       <header>
         <h1>CGT Calculator</h1>
         <p class="subtitle">
-          UK Capital Gains Tax calculator running in your browser. All calculations are performed
-          client-side - your data never leaves your machine.
+          Calculate UK capital gains and losses in your browser. The report shows taxable gains,
+          not tax payable. Your transaction data stays on your device.
           <a
             href="#"
             class="link"
@@ -108,8 +108,8 @@
 
       <div class="controls">
         <button id="btnReport" class="btn-primary" aria-label="Generate tax report">Report</button>
-        <button id="btnCalculate" class="btn-secondary" aria-label="Calculate tax in JSON format">
-          Calculate Tax (JSON)
+        <button id="btnCalculate" class="btn-secondary" aria-label="Show calculation as JSON">
+          Calculation JSON
         </button>
         <button id="btnParse" class="btn-secondary" aria-label="Parse transactions">
           Parse Transactions
@@ -166,6 +166,11 @@
       </div>
     </main>
 
-    <script type="module" src="app.js"></script>
+    <script type="module">
+      import { startApp } from "./app.mjs";
+      import * as wasm from "./pkg/cgt_wasm.js";
+
+      startApp(document, wasm);
+    </script>
   </body>
 </html>

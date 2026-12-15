@@ -1,31 +1,9 @@
 /* CGT Calculator WASM Demo - Application Logic */
 
-import init, { calculate_tax, calculate_display, parse_transactions, validate_dsl } from "./pkg/cgt_wasm.js";
-
-const state = {
-  wasmReady: false,
-  isProcessing: false,
-};
-
 const TOAST_DURATION = 3000;
 const TOAST_ANIMATION_DURATION = 300;
 
-async function initWasm() {
-  try {
-    showLoading(true);
-    await init();
-
-    state.wasmReady = true;
-    showToast("WASM module loaded successfully!", "success");
-  } catch (error) {
-    showToast(`Failed to load WASM module: ${error.message}`, "error");
-    console.error("WASM initialization error:", error);
-  } finally {
-    showLoading(false);
-  }
-}
-
-function showLoading(show) {
+function showLoading(document, show) {
   const overlay = document.getElementById("loadingOverlay");
   if (show) {
     overlay.classList.add("active");
@@ -34,7 +12,7 @@ function showLoading(show) {
   }
 }
 
-function showToast(message, type = "info") {
+function showToast(document, message, type = "info") {
   const container = document.getElementById("toastContainer");
   const toast = document.createElement("div");
   toast.className = `toast ${type}`;
@@ -58,9 +36,9 @@ function showToast(message, type = "info") {
 
   container.appendChild(toast);
 
-  setTimeout(() => {
+  document.defaultView.setTimeout(() => {
     toast.classList.add("removing");
-    setTimeout(() => {
+    document.defaultView.setTimeout(() => {
       if (toast.parentNode) {
         container.removeChild(toast);
       }
@@ -68,7 +46,7 @@ function showToast(message, type = "info") {
   }, TOAST_DURATION);
 }
 
-function toggleHelp(event) {
+function toggleHelp(document, event) {
   event.preventDefault();
   const helpBox = document.getElementById("helpBox");
   const toggle = document.getElementById("helpToggle");
@@ -86,7 +64,7 @@ function toggleHelp(event) {
   }
 }
 
-function toggleYearInput() {
+function toggleYearInput(document) {
   const checkbox = document.getElementById("yearCheckbox");
   const yearInput = document.getElementById("taxYear");
 
@@ -98,10 +76,10 @@ function toggleYearInput() {
   }
 }
 
+const HTML_TEXT_ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+
 function escapeHtml(text) {
-  const div = document.createElement("div");
-  div.textContent = text;
-  return div.innerHTML;
+  return String(text ?? "").replace(/[&<>]/g, (char) => HTML_TEXT_ENTITIES[char]);
 }
 
 const ReportBuilder = {
@@ -325,7 +303,7 @@ const ReportBuilder = {
   },
 };
 
-function selectedYear() {
+function selectedYear(document) {
   if (!document.getElementById("yearCheckbox").checked) return null;
 
   const value = document.getElementById("taxYear").value;
@@ -357,146 +335,116 @@ function showReport(output, data) {
   output.classList.add("html-mode");
 }
 
-function showValidation(output, data) {
+function showValidation(output, data, notify) {
   showJson(output, data);
   if (!data.is_valid) {
-    showToast(`Validation failed with ${data.errors.length} error(s)`, "error");
+    notify(`Validation failed with ${data.errors.length} error(s)`, "error");
   } else if (data.warnings.length > 0) {
-    showToast(`Valid with ${data.warnings.length} warning(s)`, "info");
+    notify(`Valid with ${data.warnings.length} warning(s)`, "info");
   } else {
-    showToast("Validation passed!", "success");
+    notify("Validation passed!", "success");
   }
 }
 
-function runAction({ run, usesYear, render = showJson, success, failure }) {
-  if (!state.wasmReady) {
-    showToast("WASM module not ready yet", "error");
-    return;
-  }
-  if (state.isProcessing) {
-    showToast("Already processing a request", "info");
-    return;
+export async function startApp(document, wasm) {
+  let wasmReady = false;
+  let isProcessing = false;
+  const notify = (message, type) => showToast(document, message, type);
+
+  const actions = {
+    btnReport: {
+      run: wasm.calculate_display,
+      usesYear: true,
+      render: showReport,
+      success: "Report generated successfully!",
+      failure: "Failed to generate report",
+    },
+    btnCalculate: {
+      run: wasm.calculate_tax,
+      usesYear: true,
+      success: "Calculation complete!",
+      failure: "Failed to calculate report",
+    },
+    btnParse: {
+      run: wasm.parse_transactions,
+      success: "Transactions parsed successfully!",
+      failure: "Failed to parse",
+    },
+    btnValidate: {
+      run: wasm.validate_dsl,
+      render: (output, data) => showValidation(output, data, notify),
+      failure: "Failed to validate",
+    },
+  };
+
+  function runAction({ run, usesYear, render = showJson, success, failure }) {
+    if (!wasmReady) {
+      notify("WASM module not ready yet", "error");
+      return;
+    }
+    if (isProcessing) {
+      notify("Already processing a request", "info");
+      return;
+    }
+
+    const input = document.getElementById("input").value;
+    if (!input.trim()) {
+      notify("Please enter transaction DSL", "error");
+      return;
+    }
+
+    const year = usesYear ? selectedYear(document) : undefined;
+    if (usesYear && year === undefined) {
+      notify("Enter a whole tax year from 1900 to 2100, or uncheck Specific year.", "error");
+      return;
+    }
+
+    const output = document.getElementById("output");
+    try {
+      isProcessing = true;
+      showLoading(document, true);
+      const result = usesYear ? run(input, year) : run(input);
+      render(output, JSON.parse(result));
+      if (success) notify(success, "success");
+    } catch (error) {
+      const message = error?.message || error;
+      showText(output, `Error: ${message}`);
+      notify(`${failure}: ${message}`, "error");
+      console.error(failure, error);
+    } finally {
+      isProcessing = false;
+      showLoading(document, false);
+    }
   }
 
-  const input = document.getElementById("input").value;
-  if (!input.trim()) {
-    showToast("Please enter transaction DSL", "error");
-    return;
+  async function loadExample(event) {
+    event.preventDefault();
+    try {
+      const response = await fetch(new URL("./example.cgt", import.meta.url));
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      document.getElementById("input").value = await response.text();
+      notify("Example loaded!", "info");
+    } catch (error) {
+      notify(`Failed to load example: ${error.message}`, "error");
+    }
   }
 
-  const year = usesYear ? selectedYear() : undefined;
-  if (usesYear && year === undefined) {
-    showToast("Enter a whole tax year from 1900 to 2100, or uncheck Specific year.", "error");
-    return;
+  document.getElementById("helpToggle").addEventListener("click", (event) => toggleHelp(document, event));
+  document.getElementById("yearCheckbox").addEventListener("change", () => toggleYearInput(document));
+  for (const [id, action] of Object.entries(actions)) {
+    document.getElementById(id).addEventListener("click", () => runAction(action));
   }
+  document.getElementById("exampleLink").addEventListener("click", loadExample);
 
-  const output = document.getElementById("output");
   try {
-    state.isProcessing = true;
-    showLoading(true);
-    const result = usesYear ? run(input, year) : run(input);
-    render(output, JSON.parse(result));
-    if (success) showToast(success, "success");
+    showLoading(document, true);
+    await wasm.default();
+    wasmReady = true;
+    notify("WASM module loaded successfully!", "success");
   } catch (error) {
-    const message = error?.message || error;
-    showText(output, `Error: ${message}`);
-    showToast(`${failure}: ${message}`, "error");
-    console.error(failure, error);
+    notify(`Failed to load WASM module: ${error.message}`, "error");
+    console.error("WASM initialization error:", error);
   } finally {
-    state.isProcessing = false;
-    showLoading(false);
+    showLoading(document, false);
   }
 }
-
-const actions = {
-  btnReport: {
-    run: calculate_display,
-    usesYear: true,
-    render: showReport,
-    success: "Report generated successfully!",
-    failure: "Failed to generate report",
-  },
-  btnCalculate: {
-    run: calculate_tax,
-    usesYear: true,
-    success: "Tax calculated successfully!",
-    failure: "Failed to calculate tax",
-  },
-  btnParse: {
-    run: parse_transactions,
-    success: "Transactions parsed successfully!",
-    failure: "Failed to parse",
-  },
-  btnValidate: {
-    run: validate_dsl,
-    render: showValidation,
-    failure: "Failed to validate",
-  },
-};
-
-function loadExample(event) {
-  event.preventDefault();
-  const example = `# Comprehensive CGT Example - Significant Gains Leading to Tax Liability
-# Demonstrates: Same Day, Bed & Breakfast, Section 104, FX conversion, TAX LIABILITY!
-
-# === 2023 Tax Year (6 Apr 2023 - 5 Apr 2024) ===
-
-# Initial US tech stock purchases (buying low)
-2023-04-15 BUY AAPL 100 @ 120.00 USD FEES 10.00 USD
-2023-05-20 BUY MSFT 50 @ 280.00 USD FEES 8.00 USD
-2023-06-10 BUY GOOGL 30 @ 105.00 USD FEES 7.50 USD
-
-# UK FTSE stock (using ISIN)
-2023-07-01 BUY GB0007980591 500 @ 4.20 FEES 12.50
-
-# Dividend income (no CGT impact)
-2023-08-15 DIVIDEND AAPL TOTAL 45.00 USD TAX 6.75 USD
-2023-09-20 DIVIDEND MSFT TOTAL 32.50 USD TAX 4.88 USD
-
-# Highly profitable sales - buying at 120, selling at 195! (big gain)
-2023-11-10 SELL AAPL 80 @ 195.00 USD FEES 10.00 USD
-
-# Same-day rule (no gain since bought same day at higher price)
-2023-12-15 SELL MSFT 20 @ 355.00 USD FEES 5.00 USD
-2023-12-15 BUY MSFT 20 @ 360.00 USD FEES 5.00 USD
-
-# === 2024 Tax Year (6 Apr 2024 - 5 Apr 2025) ===
-
-# Bed & Breakfast rule (bought at 105, selling at 155)
-2024-04-10 SELL GOOGL 15 @ 155.00 USD FEES 4.00 USD
-2024-04-25 BUY GOOGL 15 @ 158.00 USD FEES 4.00 USD
-
-# Stock split (4:1 split = multiply shares by 4, divide price by 4)
-2024-05-01 SPLIT AAPL RATIO 4
-
-# More purchases (post-split prices)
-2024-06-15 BUY AAPL 200 @ 42.00 USD FEES 12.00 USD
-2024-07-20 BUY GB0007980591 300 @ 4.80 FEES 10.00
-
-# Capital return (reduces cost base, good for future gains!)
-2024-08-10 CAPRETURN GB0007980591 800 TOTAL 160.00
-
-# Major profitable sales (prices increased significantly - BIG GAINS!)
-2024-09-05 SELL AAPL 200 @ 58.00 USD FEES 12.00 USD
-2024-10-12 SELL GB0007980591 400 @ 6.20 FEES 15.00
-2024-11-08 SELL GOOGL 25 @ 175.00 USD FEES 6.00 USD
-
-# More dividends
-2024-11-15 DIVIDEND AAPL TOTAL 65.00 USD TAX 9.75 USD
-2024-12-01 DIVIDEND GB0007980591 TOTAL 85.00 TAX 0
-
-# Year-end position: Remaining holdings showing healthy unrealized gains!`;
-
-  document.getElementById("input").value = example;
-  document.getElementById("taxYear").value = "2024";
-  showToast("Example loaded!", "info");
-}
-
-document.getElementById("helpToggle").addEventListener("click", toggleHelp);
-document.getElementById("yearCheckbox").addEventListener("change", toggleYearInput);
-for (const [id, action] of Object.entries(actions)) {
-  document.getElementById(id).addEventListener("click", () => runAction(action));
-}
-document.getElementById("exampleLink").addEventListener("click", loadExample);
-
-initWasm();

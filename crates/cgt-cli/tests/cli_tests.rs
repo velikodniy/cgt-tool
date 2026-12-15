@@ -382,24 +382,25 @@ fn test_pdf_default_path_refuses_dangling_symlink() -> Result<()> {
 
 #[test]
 fn web_example_generates_a_report() -> Result<(), Box<dyn std::error::Error>> {
-    let source = include_str!("../../../web/app.js");
-    let (_, example) = source
-        .split_once("const example = `")
-        .ok_or("Web example is missing")?;
-    let (example, _) = example
-        .split_once("`;")
-        .ok_or("Web example is incomplete")?;
-    let transactions = cgt::dsl::parse(example)?;
-    let config = cgt::Config::embedded()?;
-    let rates = cgt::FxRates::bundled();
-    let report = cgt::calculate(&transactions, None, Some(&rates), &config)?;
-
-    assert_eq!(report.tax_years.len(), 2);
+    let output = cargo_bin_cmd!("cgt-tool")
+        .env_remove("HOME")
+        .args(["report", "--format", "json", "../../web/example.cgt"])
+        .output()?;
     assert!(
-        report
-            .tax_years
-            .iter()
-            .all(|year| !year.disposals.is_empty())
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let years = report["tax_years"].as_array().ok_or("Missing tax years")?;
+    let disposals_by_year: Vec<_> = years
+        .iter()
+        .map(|year| (year["period"].as_str(), year["disposal_count"].as_u64()))
+        .collect();
+    assert_eq!(
+        disposals_by_year,
+        [(Some("2023/24"), Some(2)), (Some("2024/25"), Some(4))]
     );
     Ok(())
 }

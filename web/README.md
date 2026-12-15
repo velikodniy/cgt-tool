@@ -8,7 +8,8 @@ Web interface for the UK Capital Gains Tax calculator, compiled to WebAssembly.
 web/
 ├── index.html      # HTML structure
 ├── styles.css      # Styling
-├── app.js          # Application logic
+├── app.mjs         # Browser actions and report rendering
+├── example.cgt     # Example transactions used by Load Example and tests
 └── pkg/            # WASM compiled files (symlink to crates/cgt-wasm/pkg)
     ├── cgt_wasm.js
     └── cgt_wasm_bg.wasm
@@ -21,20 +22,19 @@ web/
 From the root of the repository:
 
 ```bash
-cd crates/cgt-wasm
-wasm-pack build --target web
+wasm-pack build crates/cgt-wasm --target web
 ```
 
 ### Run Locally
 
-Since this uses ES6 modules, you need a local server:
+From the repository root, serve the `web/` directory over HTTP:
 
 ```bash
 # Using Python 3
-python3 -m http.server 8000
+python3 -m http.server 8000 --directory web
 
 # Using Node.js
-npx serve
+npx serve web --listen 8000
 ```
 
 Then open http://localhost:8000 in your browser.
@@ -47,9 +47,10 @@ Then open http://localhost:8000 in your browser.
 
 ## Report data
 
-Generate Report uses the WASM `calculate_display` function.
+Report uses the WASM `calculate_display` function.
 Rust prepares amounts, unit costs, relevant sections, and notes before the browser arranges the HTML.
-Calculate JSON uses `calculate_tax` and retains the calculation report with exact holding costs.
+Calculation JSON uses `calculate_tax` and retains the calculation report with exact holding costs.
+Both formats show taxable gains, not tax payable.
 
 ## Tests
 
@@ -59,11 +60,11 @@ From the repository root, run the browser unit tests:
 node --test web/*.test.mjs
 ```
 
-For the WASM integration test, build a Node.js package and supply its absolute path:
+To test against the same WASM target as the browser, build it and pass the package directory to Node.js:
 
 ```bash
-wasm-pack build crates/cgt-wasm --target nodejs --dev --out-dir /tmp/cgt-display-wasm
-CGT_WASM_TEST_PKG=/tmp/cgt-display-wasm node --test web/*.test.mjs
+wasm-pack build crates/cgt-wasm --target web --dev
+CGT_WASM_TEST_PKG=web/pkg node --test web/app.test.mjs
 ```
 
-The WASM test job also runs this integration test.
+The WASM test job runs the same assertions against the `--target nodejs` package.

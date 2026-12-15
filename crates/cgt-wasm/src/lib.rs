@@ -5,14 +5,14 @@ use wasm_bindgen::prelude::*;
 mod utils;
 use utils::map_error;
 
-/// Initialize the WASM module. This must be called before using any other functions.
+/// Run the WASM start hook. The generated web loader runs it on initialization.
 ///
 /// # Example
 /// ```javascript
 /// import init, { parse_transactions } from './pkg/cgt_wasm.js';
 ///
 /// await init();
-/// const result = parse_transactions("BUY 2024-01-15 AAPL 10 @ 150.00 USD");
+/// const result = parse_transactions("2024-01-15 BUY AAPL 10 @ 150.00 USD");
 /// ```
 #[wasm_bindgen(start)]
 pub fn init() {
@@ -31,8 +31,8 @@ pub fn init() {
 /// # Example
 /// ```javascript
 /// const dsl = `
-///   BUY 2024-01-15 AAPL 10 @ 150.00 USD
-///   SELL 2024-06-20 AAPL 5 @ 180.00 USD
+///   2024-01-15 BUY AAPL 10 @ 150.00 USD
+///   2024-06-20 SELL AAPL 5 @ 180.00 USD
 /// `;
 /// const transactions = JSON.parse(parse_transactions(dsl));
 /// ```
@@ -50,13 +50,14 @@ pub fn parse_transactions(dsl: &str) -> Result<String, JsValue> {
 ///
 /// # Returns
 /// JSON representation of the tax report with per-year gross_proceeds,
-/// total_allowable_cost, exempt_amount, taxable_gain, and disposal details
+/// total_allowable_cost, exempt_amount, taxable_gain, and disposal details.
+/// The report does not calculate tax payable.
 ///
 /// # Example
 /// ```javascript
 /// const dsl = `
-///   BUY 2024-01-15 AAPL 10 @ 150.00 USD
-///   SELL 2024-06-20 AAPL 5 @ 180.00 USD
+///   2024-01-15 BUY AAPL 10 @ 150.00 USD
+///   2024-06-20 SELL AAPL 5 @ 180.00 USD
 /// `;
 /// const report = JSON.parse(calculate_tax(dsl, 2024));
 /// console.log(report.tax_years[0].total_gain);
@@ -93,10 +94,11 @@ fn calculate_report(dsl: &str, tax_year: Option<i32>) -> Result<cgt::TaxReport, 
 ///
 /// # Returns
 /// JSON object with validation result including errors and warnings
+/// Invalid DSL syntax throws a parsing error before validation.
 ///
 /// # Example
 /// ```javascript
-/// const dsl = `BUY 2024-01-15 AAPL 10 @ 150.00 USD`;
+/// const dsl = `2024-01-15 BUY AAPL 10 @ 150.00 USD`;
 /// const result = JSON.parse(validate_dsl(dsl));
 /// if (!result.is_valid) {
 ///   console.error("Validation errors:", result.errors);

@@ -14,17 +14,18 @@ WebAssembly bindings for the UK Capital Gains Tax (CGT) calculator. This package
 
 ### From GitHub Releases (Recommended)
 
-Download the tarball from the latest release:
+Download the `cgt-tool-wasm-<tag>.tgz` asset from the [latest GitHub release](https://github.com/velikodniy/cgt-tool/releases/latest).
+Replace `TAG` below with the release tag in the downloaded filename.
 
 ```bash
 # npm
-npm install https://github.com/velikodniy/cgt-tool/releases/download/v0.7.1/cgt-tool-wasm-v0.7.1.tgz
+npm install ./cgt-tool-wasm-TAG.tgz
 
 # bun
-bun add https://github.com/velikodniy/cgt-tool/releases/download/v0.7.1/cgt-tool-wasm-v0.7.1.tgz
+bun add ./cgt-tool-wasm-TAG.tgz
 
 # yarn
-yarn add https://github.com/velikodniy/cgt-tool/releases/download/v0.7.1/cgt-tool-wasm-v0.7.1.tgz
+yarn add ./cgt-tool-wasm-TAG.tgz
 ```
 
 ### Local Build
@@ -44,82 +45,64 @@ wasm-pack build --target web
 
 ### Browser (ES Modules)
 
+Build the web target and serve `web/` as described in the [browser demo guide](../../web/README.md).
+This example loads the same [transaction file](../../web/example.cgt) as the demo.
+
 ```html
 <script type="module">
-  import init, { calculate_tax, parse_transactions, validate_dsl } from './pkg/cgt_wasm.js';
+  import init, { calculate_tax, calculate_display } from './pkg/cgt_wasm.js';
 
-  // Initialize WASM module
   await init();
-
-  // Define transactions using the DSL
-  const dsl = `
-    2024-01-15 BUY AAPL 100 @ 150.00 USD FEES 10.00 USD
-    2024-06-20 SELL AAPL 50 @ 180.00 USD FEES 8.00 USD
-  `;
-
-  // Calculate tax report for 2024/25 tax year
-  const reportJson = calculate_tax(dsl, 2024);
-  const report = JSON.parse(reportJson);
-
-  console.log('Total gain:', report.tax_years[0].total_gain);
-  console.log('Tax liability:', report.tax_years[0].tax_liability);
+  const response = await fetch('./example.cgt');
+  if (!response.ok) throw new Error(`Could not load the example: HTTP ${response.status}`);
+  const dsl = await response.text();
+  const { tax_years: [year] } = JSON.parse(calculate_tax(dsl, 2024));
+  console.log(year.period, 'Taxable gain (GBP):', year.taxable_gain);
 </script>
 ```
 
-### Node.js / TypeScript
+### Node.js (ES Modules)
 
-```typescript
-import init, { calculate_tax, parse_transactions, validate_dsl } from 'cgt-tool-wasm';
+The release archive installs the `cgt-wasm` package, built with `--target web`.
+The browser loader fetches the binary by default. In Node.js, read the binary from disk and pass the bytes to `init`.
+Run this example as an `.mjs` file in the repository root, or change the path to the [transaction file](../../web/example.cgt).
 
-async function main() {
-  // Initialize WASM
-  await init();
+```javascript
+import { readFile } from 'node:fs/promises';
+import init, { calculate_tax, parse_transactions, validate_dsl } from 'cgt-wasm';
 
-  const dsl = `
-    2024-01-15 BUY AAPL 100 @ 150.00 USD
-    2024-06-20 SELL AAPL 50 @ 180.00 USD
-  `;
+const binary = new URL('./cgt_wasm_bg.wasm', import.meta.resolve('cgt-wasm'));
+await init({ module_or_path: await readFile(binary) });
 
-  // Parse transactions
-  const transactionsJson = parse_transactions(dsl);
-  const transactions = JSON.parse(transactionsJson);
-  console.log('Parsed transactions:', transactions);
+const dsl = await readFile(new URL('./web/example.cgt', import.meta.url), 'utf8');
+const validation = JSON.parse(validate_dsl(dsl));
+if (!validation.is_valid) throw new Error(JSON.stringify(validation.errors));
 
-  // Validate DSL
-  const validationJson = validate_dsl(dsl);
-  const validation = JSON.parse(validationJson);
-
-  if (!validation.is_valid) {
-    console.error('Validation errors:', validation.errors);
-    return;
-  }
-
-  // Calculate tax
-  const reportJson = calculate_tax(dsl, 2024);
-  const report = JSON.parse(reportJson);
-  console.log('Tax report:', report);
-}
-
-main();
+const transactions = JSON.parse(parse_transactions(dsl));
+const report = JSON.parse(calculate_tax(dsl, null));
+console.log('Transactions:', transactions.length);
+console.log(report.tax_years.map(({ period, taxable_gain }) => ({ period, taxable_gain })));
 ```
 
 ### Deno
 
+For a local build, run this example from `web/` with `deno run --allow-read`.
+
 ```typescript
 import init, { calculate_tax } from './pkg/cgt_wasm.js';
 
-await init();
-
-const dsl = "2024-01-15 BUY AAPL 10 @ 150.00 USD";
+const binary = await Deno.readFile(new URL('./pkg/cgt_wasm_bg.wasm', import.meta.url));
+await init({ module_or_path: binary });
+const dsl = await Deno.readTextFile(new URL('./example.cgt', import.meta.url));
 const report = JSON.parse(calculate_tax(dsl, 2024));
-console.log(report);
+console.log(report.tax_years[0].taxable_gain);
 ```
 
 ## API Reference
 
 ### `calculate_tax(dsl: string, tax_year?: number | null): string`
 
-Calculate a complete tax report from transaction DSL.
+Calculate gains, losses, and taxable gains from transaction DSL. The report does not calculate tax payable.
 
 **Parameters:**
 
@@ -157,13 +140,13 @@ The JSON contains ready text for amounts, unit costs, dates, summaries, holdings
 It also contains selected sections, result classifications, and shared notes.
 The calculation JSON remains separate.
 
-```javascript
-import init, { calculate_display } from './pkg/cgt_wasm.js';
+In the browser example above, use the same `dsl` with `calculate_display`:
 
-await init();
+```javascript
+// After initializing WASM and loading the example DSL:
 const display = JSON.parse(calculate_display(dsl, 2024));
-console.log(display.tax_years[0].net_gain); // "£1,234.00"
-console.log(display.holdings[0].unit_cost.money); // "£100.01"
+console.log(display.tax_years[0].net_gain);
+console.log(display.holdings[0].unit_cost.money);
 console.log(display.notes.map(note => note.text));
 ```
 
@@ -192,7 +175,9 @@ Validate transaction DSL and return errors/warnings.
 
 - `dsl`: Transaction DSL string
 
-**Returns:** JSON object:
+Malformed DSL throws a parsing error.
+
+**Returns:** JSON object for input that parses successfully:
 
 ```typescript
 {
@@ -214,35 +199,16 @@ Validate transaction DSL and return errors/warnings.
 
 ## DSL Syntax
 
-The DSL (Domain-Specific Language) is a simple text format for describing stock transactions:
+See the [behavioral specification](../../docs/spec.md#transaction-input) for the supported syntax.
+The [browser example](../../web/example.cgt) shows trades, dividends, a stock split, and a capital return.
 
-```
-# Comments start with #
-
-# Buy shares
-YYYY-MM-DD BUY <TICKER> <QUANTITY> @ <PRICE> [CURRENCY] [FEES <FEE_AMOUNT> [CURRENCY]]
-
-# Sell shares
-YYYY-MM-DD SELL <TICKER> <QUANTITY> @ <PRICE> [CURRENCY] [FEES <FEE_AMOUNT> [CURRENCY]]
-
-# Dividends
-YYYY-MM-DD DIVIDEND <TICKER> <AMOUNT> [CURRENCY]
-
-# Stock splits
-YYYY-MM-DD SPLIT <TICKER> <NEW_SHARES> FOR <OLD_SHARES>
-
-# Capital returns
-YYYY-MM-DD CAPRETURN <TICKER> <AMOUNT_PER_SHARE> [CURRENCY]
-```
-
-**Example:**
-
-```
+```text
+# All records start with a date. Comments start with #.
 2024-01-15 BUY AAPL 100 @ 150.00 USD FEES 10.00 USD
-2024-03-20 BUY AAPL 50 @ 160.00 USD
-2024-06-25 SELL AAPL 75 @ 180.00 USD FEES 8.00 USD
-2024-09-10 DIVIDEND AAPL 50.00 USD
-2024-12-01 SPLIT AAPL 4 FOR 1
+2024-05-01 SPLIT AAPL RATIO 4
+2024-06-20 SELL AAPL 50 @ 45.00 USD FEES 8.00 USD
+2024-09-10 DIVIDEND AAPL TOTAL 50.00 USD TAX 7.50 USD
+2024-10-04 CAPRETURN AAPL 350 TOTAL 35.00 USD
 ```
 
 Currency defaults to GBP if omitted. All foreign currency amounts are automatically converted to GBP using bundled HMRC monthly exchange rates.
@@ -279,4 +245,4 @@ AGPL-3.0 - See [LICENSE](../../LICENSE) for details
 ## Related
 
 - [cgt-tool](https://github.com/velikodniy/cgt-tool) - Command-line version
-- [Tax Rules Documentation](../../TAX_RULES.md) - HMRC rules reference
+- [Tax Rules Documentation](../../docs/tax-rules.md) - HMRC rules reference

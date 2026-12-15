@@ -1,0 +1,42 @@
+# UK Capital Gains Tax example for 2023/24 and 2024/25.
+# Shows all three share matching rules, currency conversion, dividends, a split, and a capital return.
+
+# 2023/24: 6 April 2023 to 5 April 2024
+
+# Initial purchases in USD and GBP (omitted currency).
+2023-04-15 BUY AAPL 100 @ 120.00 USD FEES 10.00 USD
+2023-05-20 BUY MSFT 50 @ 280.00 USD FEES 8.00 USD
+2023-06-10 BUY GOOGL 30 @ 105.00 USD FEES 7.50 USD
+2023-07-01 BUY GB0007980591 500 @ 4.20 FEES 12.50
+
+# Cash dividends contribute to income totals without changing acquisition costs.
+2023-08-15 DIVIDEND AAPL TOTAL 45.00 USD TAX 6.75 USD
+2023-09-20 DIVIDEND MSFT TOTAL 32.50 USD TAX 4.88 USD
+
+# Section 104: match against the pooled holding.
+2023-11-10 SELL AAPL 80 @ 195.00 USD FEES 10.00 USD
+
+# Same Day: match against the purchase on the sale date.
+2023-12-15 SELL MSFT 20 @ 355.00 USD FEES 5.00 USD
+2023-12-15 BUY MSFT 20 @ 360.00 USD FEES 5.00 USD
+
+# 2024/25: 6 April 2024 to 5 April 2025
+
+# Bed & Breakfast: match against the purchase within the following 30 days.
+2024-04-10 SELL GOOGL 15 @ 155.00 USD FEES 4.00 USD
+2024-04-25 BUY GOOGL 15 @ 158.00 USD FEES 4.00 USD
+
+# The split quadruples the share count without changing the total cost.
+2024-05-01 SPLIT AAPL RATIO 4
+2024-06-15 BUY AAPL 200 @ 42.00 USD FEES 12.00 USD
+2024-07-20 BUY GB0007980591 300 @ 4.80 FEES 10.00
+
+# The example assumes this capital return qualifies for reducing the pooled cost.
+2024-08-10 CAPRETURN GB0007980591 800 TOTAL 160.00
+
+2024-09-05 SELL AAPL 200 @ 58.00 USD FEES 12.00 USD
+2024-10-12 SELL GB0007980591 400 @ 6.20 FEES 15.00
+2024-11-08 SELL GOOGL 25 @ 175.00 USD FEES 6.00 USD
+
+2024-11-15 DIVIDEND AAPL TOTAL 65.00 USD TAX 9.75 USD
+2024-12-01 DIVIDEND GB0007980591 TOTAL 85.00 TAX 0
