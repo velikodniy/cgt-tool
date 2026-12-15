@@ -330,13 +330,14 @@ Fair market value (FMV) is the share value at acquisition.
 For supported RSU awards, the converter uses the vest date and FMV from the awards file.
 This assumes that the award delivers shares on vesting, as described in the [tax rules](tax-rules.md#rsu-acquisitions).
 
-The awards parser reads `VestFairMarketValue` and `VestDate`, with `FairMarketValuePrice` and parent `Date` as fallbacks.
+The awards parser uses `VestDate` when present and the parent `Date` otherwise.
+It prefers `VestFairMarketValue` to `FairMarketValuePrice`, independently of the date field.
 Symbol lookup ignores letter case.
 Wire Transfer, Tax Withholding, Tax Reversal, Forced Disbursement, and unknown non-vesting actions can have empty details.
-Vesting actions require valid award details.
+A linked deposit without usable award details cannot supply an acquisition value.
 
 Conversion first matches the parent deposit date, symbol, and available quantity.
-Without a linked deposit, it searches vest dates within the preceding seven days.
+It searches vest dates within the preceding seven days only when no deposit is linked by date and symbol.
 Conflicting matching dates or values return an ambiguity error, including conflicting values on one date.
 The resulting acquisition date controls Same Day matching and eligibility within 30 days after a sale.
 

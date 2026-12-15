@@ -19,7 +19,7 @@ pub struct AwardLookup {
 
 #[derive(Debug, Clone)]
 struct Award {
-    value: AwardLookup,
+    values: Vec<AwardLookup>,
     deposit: Option<Deposit>,
 }
 
@@ -47,28 +47,41 @@ impl AwardsData {
         let has_deposit = awards
             .iter()
             .any(|award| award.deposit.is_some_and(|deposit| deposit.date == *date));
-        let mut candidates = awards.iter().filter(|award| {
+        let candidates = awards.iter().filter_map(|award| {
             if has_deposit {
-                award.deposit.is_some_and(|deposit| {
-                    deposit.date == *date
-                        && deposit.quantity.is_none_or(|amount| amount == quantity)
-                })
+                award
+                    .deposit
+                    .filter(|deposit| {
+                        deposit.date == *date
+                            && deposit.quantity.is_none_or(|amount| amount == quantity)
+                    })
+                    .map(|_| award.values.as_slice())
             } else {
-                (0..=7).contains(&date.signed_duration_since(award.value.vest_date).num_days())
+                Some(award.values.as_slice())
             }
         });
-        let first = candidates
-            .next()
-            .ok_or_else(|| ConvertError::MissingFairMarketValue {
-                date: date.to_string(),
-                symbol: symbol.to_string(),
-            })?;
-        if candidates.any(|candidate| candidate.value != first.value) {
-            return Err(ConvertError::InvalidTransaction(format!(
-                "Ambiguous awards for {symbol} deposit of {quantity} shares on {date}"
-            )));
+        let missing = || ConvertError::MissingFairMarketValue {
+            date: date.to_string(),
+            symbol: symbol.to_string(),
+        };
+        let mut resolved = None;
+        for values in candidates {
+            if values.is_empty() && has_deposit {
+                return Err(missing());
+            }
+            for value in values {
+                if !has_deposit && !within_lookback(*date, value.vest_date) {
+                    continue;
+                }
+                if resolved.is_some_and(|previous| previous != value) {
+                    return Err(ConvertError::InvalidTransaction(format!(
+                        "Ambiguous awards for {symbol} deposit of {quantity} shares on {date}"
+                    )));
+                }
+                resolved = Some(value);
+            }
         }
-        Ok(first.value.clone())
+        resolved.cloned().ok_or_else(missing)
     }
 
     /// Get the closest vest within seven days of the supplied date.
@@ -78,16 +91,19 @@ impl AwardsData {
         self.candidates(symbol)
             .iter()
             .rev()
-            .filter(|award| {
-                (0..=7).contains(&date.signed_duration_since(award.value.vest_date).num_days())
-            })
-            .min_by_key(|award| date.signed_duration_since(award.value.vest_date).num_days())
-            .map(|award| award.value.clone())
+            .flat_map(|award| award.values.iter().rev())
+            .filter(|value| within_lookback(*date, value.vest_date))
+            .min_by_key(|value| date.signed_duration_since(value.vest_date).num_days())
+            .cloned()
             .ok_or_else(|| ConvertError::MissingFairMarketValue {
                 date: date.to_string(),
                 symbol: symbol.to_string(),
             })
     }
+}
+
+fn within_lookback(deposit_date: NaiveDate, vest_date: NaiveDate) -> bool {
+    (0..=7).contains(&deposit_date.signed_duration_since(vest_date).num_days())
 }
 
 /// Schwab equity awards JSON structure
@@ -115,7 +131,7 @@ struct AwardTransaction {
 #[derive(Debug, Deserialize)]
 struct AwardTransactionDetails {
     #[serde(rename = "Details")]
-    details: AwardDetails,
+    details: Option<AwardDetails>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -156,24 +172,21 @@ fn parse_award_date(date_str: &str) -> Result<NaiveDate, ConvertError> {
 fn extract_award_fmv(
     details: &AwardDetails,
     parent_date: NaiveDate,
-) -> Result<(Option<NaiveDate>, Option<Decimal>, bool), ConvertError> {
-    if let Some(vest_fmv_str) = details.vest_fair_market_value.as_deref() {
-        let vest_date = details
-            .vest_date
-            .as_deref()
-            .map(parse_award_date)
-            .transpose()?
-            .unwrap_or(parent_date);
-        let fmv = super::parse_dollar_amount(vest_fmv_str)?;
-        return Ok((Some(vest_date), fmv, true));
-    }
-
-    if let Some(fmv_str) = details.fair_market_value_price.as_deref() {
-        let fmv = super::parse_dollar_amount(fmv_str)?;
-        return Ok((Some(parent_date), fmv, false));
-    }
-
-    Ok((None, None, false))
+) -> Result<Option<(AwardLookup, bool)>, ConvertError> {
+    let vest_date = details
+        .vest_date
+        .as_deref()
+        .map(parse_award_date)
+        .transpose()?
+        .unwrap_or(parent_date);
+    let (price, preferred) = match details.vest_fair_market_value.as_deref() {
+        Some(price) => (price, true),
+        None => match details.fair_market_value_price.as_deref() {
+            Some(price) => (price, false),
+            None => return Ok(None),
+        },
+    };
+    Ok(super::parse_dollar_amount(price)?.map(|fmv| (AwardLookup { fmv, vest_date }, preferred)))
 }
 
 /// Parse Schwab equity awards JSON
@@ -184,9 +197,11 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
 
     for award in awards_json.transactions {
         let parent_date = parse_award_date(&award.date)?;
-        let action_kind = classify_award_action(award.action.as_deref());
+        let action = award.action.as_deref().map(str::trim);
+        let action_kind = classify_award_action(action);
+        let is_deposit = matches!(action, Some("Deposit") | None);
 
-        if award.transaction_details.is_empty() {
+        if award.transaction_details.is_empty() && !is_deposit {
             if action_kind != AwardAction::Vesting {
                 continue;
             }
@@ -203,10 +218,6 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
             )));
         }
         let symbol_upper = award.symbol.trim().to_uppercase();
-        let is_deposit = matches!(
-            award.action.as_deref().map(str::trim),
-            Some("Deposit") | None
-        );
         let quantity = award
             .quantity
             .as_deref()
@@ -219,17 +230,16 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
         });
         let mut vest_values = Vec::new();
         let mut fallback_values = Vec::new();
-        for detail in &award.transaction_details {
-            let (date, fmv, is_vest) = extract_award_fmv(&detail.details, parent_date)?;
-            if let (Some(vest_date), Some(fmv)) = (date, fmv) {
-                let record = Award {
-                    value: AwardLookup { fmv, vest_date },
-                    deposit,
-                };
-                if is_vest {
-                    vest_values.push(record);
+        for details in award
+            .transaction_details
+            .iter()
+            .filter_map(|detail| detail.details.as_ref())
+        {
+            if let Some((value, preferred)) = extract_award_fmv(details, parent_date)? {
+                if preferred {
+                    vest_values.push(value);
                 } else {
-                    fallback_values.push(record);
+                    fallback_values.push(value);
                 }
             }
         }
@@ -238,7 +248,12 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
         } else {
             vest_values
         };
-        by_symbol.entry(symbol_upper).or_default().extend(values);
+        if deposit.is_some() || !values.is_empty() {
+            by_symbol
+                .entry(symbol_upper)
+                .or_default()
+                .push(Award { values, deposit });
+        }
     }
 
     Ok(AwardsData { by_symbol })

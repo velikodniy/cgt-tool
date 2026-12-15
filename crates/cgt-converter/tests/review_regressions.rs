@@ -32,6 +32,65 @@ fn overlapping_vests_keep_deposit_identity() -> Result<(), Box<dyn std::error::E
 }
 
 #[test]
+fn vest_date_applies_to_legacy_price_field() -> Result<(), Box<dyn std::error::Error>> {
+    let output = SchwabConverter.convert(&SchwabInput {
+        transactions_json: json!({"BrokerageTransactions": [
+            {"Date":"01/17/2024","Action":"Stock Plan Activity","Symbol":"FOO","Quantity":"100"}
+        ]})
+        .to_string(),
+        awards_json: Some(
+            json!({"Transactions": [
+                {"Date":"01/17/2024","Action":"Deposit","Symbol":"FOO","Quantity":"100",
+                 "TransactionDetails":[{"Details":{"VestDate":"01/15/2024","FairMarketValuePrice":"$10.25"}}]}
+            ]})
+            .to_string(),
+        ),
+    })?;
+    let rows = cgt::dsl::parse(&output.cgt_content)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].date.to_string(), "2024-01-15");
+    assert!(matches!(
+        &rows[0].operation,
+        cgt::Operation::Buy { price, .. } if price.amount == rust_decimal::Decimal::new(1025, 2)
+    ));
+    Ok(())
+}
+
+#[test]
+fn unusable_linked_deposit_does_not_use_an_unrelated_vest() {
+    let fallback = json!({
+        "Date":"01/15/2024","Action":"Lapse","Symbol":"FOO",
+        "TransactionDetails":[{"Details":{"FairMarketValuePrice":"$20.00"}}]
+    });
+    let transactions_json = json!({"BrokerageTransactions": [
+        {"Date":"01/17/2024","Action":"Stock Plan Activity","Symbol":"FOO","Quantity":"100"}
+    ]})
+    .to_string();
+    for (quantity, details) in [
+        ("100", json!([])),
+        ("100", json!([{"Details":{}}])),
+        ("100", json!([{"Details":null}])),
+        ("50", json!([{"Details":{"FairMarketValuePrice":"$10.00"}}])),
+    ] {
+        let result = SchwabConverter.convert(&SchwabInput {
+            transactions_json: transactions_json.clone(),
+            awards_json: Some(
+                json!({"Transactions":[fallback, {
+                    "Date":"01/17/2024","Action":"Deposit","Symbol":"FOO","Quantity":quantity,
+                    "TransactionDetails":details
+                }]})
+                .to_string(),
+            ),
+        });
+        assert!(matches!(
+            result,
+            Err(cgt_converter::ConvertError::MissingFairMarketValue { date, symbol })
+                if date == "2024-01-17" && symbol == "FOO"
+        ));
+    }
+}
+
+#[test]
 fn ambiguous_vest_lookback_is_rejected() {
     let transactions = json!({"BrokerageTransactions": [
         {"Date":"01/19/2024","Action":"Stock Plan Activity","Symbol":"FOO","Quantity":"100"}
