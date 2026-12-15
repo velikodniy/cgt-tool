@@ -567,3 +567,42 @@ fn schwab_sell_to_cover_rejects_conflicting_evidence() {
             if error.contains("More deposits than matching awards")
     ));
 }
+
+#[test]
+fn vest_lookback_uses_each_detail_date_and_stops_after_seven_days()
+-> Result<(), Box<dyn std::error::Error>> {
+    let awards = json!({"Transactions": [
+        {"Date":"01/20/2024","Action":"Lapse","Symbol":"FOO","TransactionDetails":[
+            {"Details":{"VestDate":"12/28/2023","VestFairMarketValue":"$125.6445"}},
+            {"Details":{"VestDate":"01/18/2024","VestFairMarketValue":"0.50"}}
+        ]},
+        {"Date":"01/04/2024","Action":"Wire Transfer","Symbol":"FOO","TransactionDetails":[]},
+        {"Date":"01/04/2024","Action":"Mystery Action","Symbol":"FOO","TransactionDetails":[]}
+    ]});
+    let convert_on = |date| {
+        SchwabConverter.convert(&SchwabInput {
+            transactions_json: json!({"BrokerageTransactions": [
+                {"Date":date, "Action":"Stock Plan Activity", "Symbol":"FOO", "Quantity":"10"}
+            ]})
+            .to_string(),
+            awards_json: Some(awards.to_string()),
+        })
+    };
+    for (date, expected) in [
+        ("01/04/2024", "2023-12-28 BUY FOO 10 @ 125.6445 USD"),
+        ("01/18/2024", "2024-01-18 BUY FOO 10 @ 0.50 USD"),
+    ] {
+        assert_eq!(
+            cgt::dsl::parse(&convert_on(date)?.cgt_content)?,
+            cgt::dsl::parse(expected)?
+        );
+    }
+    for (date, iso_date) in [("01/05/2024", "2024-01-05"), ("12/27/2023", "2023-12-27")] {
+        assert!(matches!(
+            convert_on(date),
+            Err(cgt_converter::ConvertError::MissingFairMarketValue { date, symbol })
+                if date == iso_date && symbol == "FOO"
+        ));
+    }
+    Ok(())
+}

@@ -652,10 +652,10 @@ fn test_fractional_shares() {
                 "Action": "Sell",
                 "Symbol": "XYZZ",
                 "Description": "TEST",
-                "Quantity": "5.25",
+                "Quantity": "5.250006",
                 "Price": "$130.00",
                 "Fees & Comm": "$2.50",
-                "Amount": "$679.50"
+                "Amount": "$680.00"
             }
         ]
     }"#;
@@ -667,8 +667,16 @@ fn test_fractional_shares() {
     };
 
     let result = converter.convert(&input).unwrap();
-    assert!(result.cgt_content.contains("BUY XYZZ 10.5"));
-    assert!(result.cgt_content.contains("SELL XYZZ 5.25"));
+    assert!(
+        result
+            .cgt_content
+            .contains("2023-04-25 BUY XYZZ 10.5 @ 125.00 USD FEES 4.95 USD")
+    );
+    assert!(
+        result
+            .cgt_content
+            .contains("2023-04-26 SELL XYZZ 5.250006 @ 130.00 USD FEES 2.50 USD")
+    );
 }
 
 #[test]

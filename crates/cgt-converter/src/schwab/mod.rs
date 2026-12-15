@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use std::collections::{BTreeMap, HashSet};
 
-pub use awards::{AwardLookup, AwardsData};
+use awards::AwardsData;
 
 fn normalize_symbol(mut symbol: String) -> Result<String, ConvertError> {
     // Schwab pads fields with horizontal whitespace. Line breaks remain invalid.
@@ -280,11 +280,11 @@ fn resolve_stock_plan(
             }
         }
         let mut transaction = AnnotatedTransaction::new(
-            award.lookup.vest_date,
+            award.vest_date,
             common.symbol,
             Operation::Buy {
                 amount,
-                price: usd(award.lookup.fmv),
+                price: usd(award.fmv),
                 fees: optional_usd(Decimal::ZERO),
             },
         );

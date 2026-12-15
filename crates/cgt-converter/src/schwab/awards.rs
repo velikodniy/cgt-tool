@@ -5,28 +5,20 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
 /// Equity awards retain every candidate until the deposit is resolved.
-#[derive(Debug, Clone)]
-pub struct AwardsData {
+pub(super) struct AwardsData {
     by_symbol: HashMap<String, Vec<Award>>,
 }
 
-/// Fair market value and acquisition date from an award.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AwardLookup {
-    pub fmv: Decimal,
-    pub vest_date: NaiveDate,
-}
-
-#[derive(Debug, Clone)]
 struct Award {
     id: usize,
     values: Vec<AwardValue>,
     deposit: Option<Deposit>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub(super) struct AwardValue {
-    pub(super) lookup: AwardLookup,
+    pub(super) fmv: Decimal,
+    pub(super) vest_date: NaiveDate,
     pub(super) settlement: Option<Settlement>,
 }
 
@@ -89,7 +81,7 @@ impl AwardsData {
                         deposit.quantity.is_none_or(|amount| amount == quantity)
                     }) || settlement_matches
                 } else {
-                    within_lookback(date, value.lookup.vest_date)
+                    within_lookback(date, value.vest_date)
                         && (value.settlement.is_none() || settlement_matches)
                 };
                 if !matches {
@@ -116,23 +108,6 @@ impl AwardsData {
             used_awards.insert(id);
         }
         Ok(value)
-    }
-
-    /// Get the closest vest within seven days of the supplied date.
-    /// When entries share a vest date, the last export entry wins.
-    /// Conversion uses deposit reconciliation instead of this legacy lookup.
-    pub fn get_fmv(&self, date: &NaiveDate, symbol: &str) -> Result<AwardLookup, ConvertError> {
-        self.candidates(&symbol.to_ascii_uppercase())
-            .iter()
-            .rev()
-            .flat_map(|award| award.values.iter().rev().map(|value| &value.lookup))
-            .filter(|value| within_lookback(*date, value.vest_date))
-            .min_by_key(|value| date.signed_duration_since(value.vest_date).num_days())
-            .cloned()
-            .ok_or_else(|| ConvertError::MissingFairMarketValue {
-                date: date.to_string(),
-                symbol: symbol.to_string(),
-            })
     }
 }
 
@@ -209,10 +184,12 @@ fn parse_award_date(date_str: &str) -> Result<NaiveDate, ConvertError> {
         .map_err(|_| ConvertError::InvalidDate(date_str.to_string()))
 }
 
-fn extract_award_fmv(
+fn extract_award_value(
     details: &AwardDetails,
     parent_date: NaiveDate,
-) -> Result<Option<(AwardLookup, bool)>, ConvertError> {
+    quantity: Option<Decimal>,
+    symbol: &str,
+) -> Result<Option<(AwardValue, bool)>, ConvertError> {
     let vest_date = details
         .vest_date
         .as_deref()
@@ -226,7 +203,18 @@ fn extract_award_fmv(
             None => return Ok(None),
         },
     };
-    Ok(super::parse_dollar_amount(price)?.map(|fmv| (AwardLookup { fmv, vest_date }, preferred)))
+    let Some(fmv) = super::parse_dollar_amount(price)? else {
+        return Ok(None);
+    };
+    let settlement = extract_settlement(details, quantity, symbol, parent_date)?;
+    Ok(Some((
+        AwardValue {
+            fmv,
+            vest_date,
+            settlement,
+        },
+        preferred,
+    )))
 }
 
 fn extract_settlement(
@@ -267,7 +255,7 @@ fn extract_settlement(
 }
 
 /// Parse Schwab equity awards JSON
-pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError> {
+pub(super) fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError> {
     let awards_json: AwardsJson = serde_json::from_str(json_content)?;
 
     let mut by_symbol: HashMap<String, Vec<Award>> = HashMap::new();
@@ -311,9 +299,9 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
             .iter()
             .filter_map(|detail| detail.details.as_ref())
         {
-            if let Some((lookup, preferred)) = extract_award_fmv(details, parent_date)? {
-                let settlement = extract_settlement(details, quantity, &award.symbol, parent_date)?;
-                let value = AwardValue { lookup, settlement };
+            if let Some((value, preferred)) =
+                extract_award_value(details, parent_date, quantity, &award.symbol)?
+            {
                 if preferred {
                     vest_values.push(value);
                 } else {
@@ -337,384 +325,4 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
     }
 
     Ok(AwardsData { by_symbol })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use rust_decimal_macros::dec;
-
-    #[test]
-    fn test_parse_awards_json() {
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "04/25/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "$125.6445"}}
-                    ]
-                },
-                {
-                    "Date": "06/15/2023",
-                    "Symbol": "BAR",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "340.50"}}
-                    ]
-                }
-            ]
-        }"#;
-
-        let awards = parse_awards_json(json).unwrap();
-        let date1 = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-        let date2 = NaiveDate::from_ymd_opt(2023, 6, 15).unwrap();
-
-        let lookup1 = awards.get_fmv(&date1, "XYZZ").unwrap();
-        assert_eq!(lookup1.fmv, dec!(125.6445));
-        assert_eq!(lookup1.vest_date, date1);
-
-        let lookup2 = awards.get_fmv(&date2, "BAR").unwrap();
-        assert_eq!(lookup2.fmv, dec!(340.50));
-        assert_eq!(lookup2.vest_date, date2);
-    }
-
-    #[test]
-    fn test_missing_fmv() {
-        let json = r#"{"Transactions": []}"#;
-        let awards = parse_awards_json(json).unwrap();
-
-        let date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-        let result = awards.get_fmv(&date, "XYZZ");
-
-        let Err(ConvertError::MissingFairMarketValue { date, symbol }) = result else {
-            unreachable!("Expected MissingFairMarketValue error");
-        };
-        assert_eq!(symbol, "XYZZ");
-        assert!(date.contains("2023-04-25"));
-    }
-
-    #[test]
-    fn test_json_duplicate_entries_last_wins() {
-        let json = r#"{"Transactions": [
-            {"Date": "04/25/2023", "Symbol": "XYZZ", "TransactionDetails": [{"Details": {"FairMarketValuePrice": "100.00"}}]},
-            {"Date": "04/25/2023", "Symbol": "XYZZ", "TransactionDetails": [{"Details": {"FairMarketValuePrice": "125.00"}}]}
-        ]}"#;
-
-        let awards = parse_awards_json(json).unwrap();
-        let date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-        assert_eq!(awards.get_fmv(&date, "XYZZ").unwrap().fmv, dec!(125.00));
-    }
-
-    #[test]
-    fn test_wire_transfer_with_empty_details_accepted() {
-        let json = r#"{"Transactions": [
-            {"Date": "04/25/2023", "Action": "Wire Transfer", "Symbol": "XYZZ", "TransactionDetails": []}
-        ]}"#;
-
-        let awards = parse_awards_json(json).unwrap();
-        let date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-        let result = awards.get_fmv(&date, "XYZZ");
-
-        assert!(matches!(
-            result,
-            Err(ConvertError::MissingFairMarketValue { .. })
-        ));
-    }
-
-    #[test]
-    fn test_unknown_action_missing_transaction_details_is_ignored() {
-        let json = r#"{"Transactions": [
-            {"Date": "04/25/2023", "Action": "Mystery Action", "Symbol": "XYZZ", "TransactionDetails": []}
-        ]}"#;
-
-        let awards = parse_awards_json(json).unwrap();
-        let date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-        let result = awards.get_fmv(&date, "XYZZ");
-
-        assert!(matches!(
-            result,
-            Err(ConvertError::MissingFairMarketValue { .. })
-        ));
-    }
-
-    #[test]
-    fn test_json_fmv_various_formats() {
-        let json = r#"{"Transactions": [
-            {"Date": "04/25/2023", "Symbol": "A", "TransactionDetails": [{"Details": {"FairMarketValuePrice": "$125.00"}}]},
-            {"Date": "04/25/2023", "Symbol": "B", "TransactionDetails": [{"Details": {"FairMarketValuePrice": "125.00"}}]},
-            {"Date": "04/25/2023", "Symbol": "C", "TransactionDetails": [{"Details": {"FairMarketValuePrice": "$125.6445"}}]},
-            {"Date": "04/25/2023", "Symbol": "D", "TransactionDetails": [{"Details": {"FairMarketValuePrice": "0.50"}}]}
-        ]}"#;
-
-        let awards = parse_awards_json(json).unwrap();
-        let date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-
-        assert_eq!(awards.get_fmv(&date, "A").unwrap().fmv, dec!(125.00));
-        assert_eq!(awards.get_fmv(&date, "B").unwrap().fmv, dec!(125.00));
-        assert_eq!(awards.get_fmv(&date, "C").unwrap().fmv, dec!(125.6445));
-        assert_eq!(awards.get_fmv(&date, "D").unwrap().fmv, dec!(0.50));
-    }
-
-    #[test]
-    fn test_parse_awards_json_with_vest_fields() {
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "04/28/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"VestDate": "04/25/2023", "VestFairMarketValue": "$125.50"}}
-                    ]
-                }
-            ]
-        }"#;
-
-        let awards = parse_awards_json(json).unwrap();
-        let vest_date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-
-        // Query directly by vest date (not settlement date) to verify vest field extraction
-        let lookup = awards.get_fmv(&vest_date, "XYZZ").unwrap();
-        assert_eq!(lookup.fmv, dec!(125.50));
-        assert_eq!(lookup.vest_date, vest_date);
-    }
-
-    #[test]
-    fn test_vest_fields_stored_by_vest_date_not_parent_date() {
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "04/28/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"VestDate": "04/25/2023", "VestFairMarketValue": "$125.50"}}
-                    ]
-                }
-            ]
-        }"#;
-
-        let awards = parse_awards_json(json).unwrap();
-        let vest_date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-
-        // FMV is stored under vest date, not parent date (04/28)
-        let lookup = awards.get_fmv(&vest_date, "XYZZ").unwrap();
-        assert_eq!(lookup.fmv, dec!(125.50));
-
-        // A query by the parent date (04/28) can still resolve via the 7-day lookback.
-        // Use a date outside the lookback range to verify vest-date keyed storage.
-        let outside_lookback = NaiveDate::from_ymd_opt(2023, 5, 5).unwrap();
-        assert!(awards.get_fmv(&outside_lookback, "XYZZ").is_err());
-
-        // But within lookback from vest date should work
-        let within_lookback = NaiveDate::from_ymd_opt(2023, 5, 1).unwrap();
-        let lookup2 = awards.get_fmv(&within_lookback, "XYZZ").unwrap();
-        assert_eq!(lookup2.vest_date, vest_date);
-    }
-
-    #[test]
-    fn test_missing_fmv_in_details_returns_missing_error() {
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "04/25/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {}}
-                    ]
-                }
-            ]
-        }"#;
-
-        let awards = parse_awards_json(json).unwrap();
-        let date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-        let result = awards.get_fmv(&date, "XYZZ");
-
-        assert!(matches!(
-            result,
-            Err(ConvertError::MissingFairMarketValue { .. })
-        ));
-    }
-
-    #[test]
-    fn test_multiple_vest_entries_all_inserted() {
-        // Multiple TransactionDetails with different vest dates should all be inserted
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "04/28/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"VestDate": "04/20/2023", "VestFairMarketValue": "$100.00"}},
-                        {"Details": {"VestDate": "04/25/2023", "VestFairMarketValue": "$125.50"}}
-                    ]
-                }
-            ]
-        }"#;
-
-        let awards = parse_awards_json(json).unwrap();
-        let date1 = NaiveDate::from_ymd_opt(2023, 4, 20).unwrap();
-        let date2 = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-
-        // Both vest entries should be accessible
-        let lookup1 = awards.get_fmv(&date1, "XYZZ").unwrap();
-        assert_eq!(lookup1.fmv, dec!(100.00));
-        assert_eq!(lookup1.vest_date, date1);
-
-        let lookup2 = awards.get_fmv(&date2, "XYZZ").unwrap();
-        assert_eq!(lookup2.fmv, dec!(125.50));
-        assert_eq!(lookup2.vest_date, date2);
-    }
-
-    #[test]
-    fn test_fmv_lookback_boundary_7_days() {
-        // Test exact boundary of 7-day lookback
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "04/20/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "125.00"}}
-                    ]
-                }
-            ]
-        }"#;
-        let awards = parse_awards_json(json).unwrap();
-        let vest_date = NaiveDate::from_ymd_opt(2023, 4, 20).unwrap();
-
-        let day0 = NaiveDate::from_ymd_opt(2023, 4, 20).unwrap();
-        let lookup = awards.get_fmv(&day0, "XYZZ").unwrap();
-        assert_eq!(lookup.fmv, dec!(125.00));
-        assert_eq!(lookup.vest_date, vest_date);
-
-        let day7 = NaiveDate::from_ymd_opt(2023, 4, 27).unwrap();
-        let lookup = awards.get_fmv(&day7, "XYZZ").unwrap();
-        assert_eq!(lookup.fmv, dec!(125.00));
-        assert_eq!(lookup.vest_date, vest_date);
-
-        let day8 = NaiveDate::from_ymd_opt(2023, 4, 28).unwrap();
-        assert!(awards.get_fmv(&day8, "XYZZ").is_err());
-    }
-
-    #[test]
-    fn test_fmv_lookback_prefers_exact_match() {
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "04/20/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "120.00"}}
-                    ]
-                },
-                {
-                    "Date": "04/25/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "125.00"}}
-                    ]
-                }
-            ]
-        }"#;
-        let awards = parse_awards_json(json).unwrap();
-
-        let exact_date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-        let lookup = awards.get_fmv(&exact_date, "XYZZ").unwrap();
-        assert_eq!(lookup.fmv, dec!(125.00));
-        assert_eq!(lookup.vest_date, exact_date);
-    }
-
-    #[test]
-    fn test_fmv_lookback_finds_closest() {
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "04/20/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "120.00"}}
-                    ]
-                },
-                {
-                    "Date": "04/23/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "123.00"}}
-                    ]
-                }
-            ]
-        }"#;
-        let awards = parse_awards_json(json).unwrap();
-
-        let query_date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-        let expected_vest_date = NaiveDate::from_ymd_opt(2023, 4, 23).unwrap();
-        let lookup = awards.get_fmv(&query_date, "XYZZ").unwrap();
-        assert_eq!(lookup.fmv, dec!(123.00));
-        assert_eq!(lookup.vest_date, expected_vest_date);
-    }
-
-    #[test]
-    fn test_fmv_case_insensitive_symbol() {
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "04/25/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "125.00"}}
-                    ]
-                }
-            ]
-        }"#;
-        let awards = parse_awards_json(json).unwrap();
-
-        let date = NaiveDate::from_ymd_opt(2023, 4, 25).unwrap();
-        assert_eq!(awards.get_fmv(&date, "XYZZ").unwrap().fmv, dec!(125.00));
-        assert_eq!(awards.get_fmv(&date, "xyzz").unwrap().fmv, dec!(125.00));
-        assert_eq!(awards.get_fmv(&date, "Xyzz").unwrap().fmv, dec!(125.00));
-        assert!(awards.get_fmv(&date, "UNKNOWN").is_err());
-    }
-
-    #[test]
-    fn test_fmv_cross_month_lookback() {
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "03/28/2023",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "125.00"}}
-                    ]
-                }
-            ]
-        }"#;
-        let awards = parse_awards_json(json).unwrap();
-
-        let vest_date = NaiveDate::from_ymd_opt(2023, 3, 28).unwrap();
-        let april_date = NaiveDate::from_ymd_opt(2023, 4, 3).unwrap();
-        let lookup = awards.get_fmv(&april_date, "XYZZ").unwrap();
-        assert_eq!(lookup.fmv, dec!(125.00));
-        assert_eq!(lookup.vest_date, vest_date);
-    }
-
-    #[test]
-    fn test_fmv_cross_year_lookback() {
-        let json = r#"{
-            "Transactions": [
-                {
-                    "Date": "12/28/2022",
-                    "Symbol": "XYZZ",
-                    "TransactionDetails": [
-                        {"Details": {"FairMarketValuePrice": "125.00"}}
-                    ]
-                }
-            ]
-        }"#;
-        let awards = parse_awards_json(json).unwrap();
-
-        let vest_date = NaiveDate::from_ymd_opt(2022, 12, 28).unwrap();
-        let jan_date = NaiveDate::from_ymd_opt(2023, 1, 3).unwrap();
-        let lookup = awards.get_fmv(&jan_date, "XYZZ").unwrap();
-        assert_eq!(lookup.fmv, dec!(125.00));
-        assert_eq!(lookup.vest_date, vest_date);
-    }
 }
