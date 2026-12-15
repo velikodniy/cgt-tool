@@ -1,63 +1,109 @@
-#![allow(clippy::panic)]
-
-use assert_cmd::cargo::cargo_bin_cmd; // This is the macro, use it as cargo_bin_cmd!
+use anyhow::{Context, Result};
+use assert_cmd::Command;
+use assert_cmd::cargo::cargo_bin_cmd;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 
-#[test]
-fn test_cli_parse_fails_without_args() {
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
-    cmd.assert().failure();
+struct CliTest {
+    _directory: TempDir,
+    workdir: PathBuf,
+    home: PathBuf,
+}
+
+impl CliTest {
+    fn new() -> Result<Self> {
+        let directory = tempfile::tempdir()?;
+        let workdir = directory.path().join("work");
+        let home = directory.path().join("home");
+        fs::create_dir(&workdir)?;
+        fs::create_dir(&home)?;
+        Ok(Self {
+            _directory: directory,
+            workdir,
+            home,
+        })
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = cargo_bin_cmd!("cgt-tool");
+        cmd.current_dir(&self.workdir).env("HOME", &self.home);
+        cmd
+    }
+
+    fn work_path(&self, name: &str) -> PathBuf {
+        self.workdir.join(name)
+    }
+}
+
+fn repo_path(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path)
+}
+
+fn schwab_fixture(name: &str) -> PathBuf {
+    repo_path("crates/cgt-converter/tests/fixtures/schwab").join(name)
 }
 
 #[test]
-fn test_cli_report_fails_without_file() {
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
-    cmd.arg("report").assert().failure();
+fn test_cli_parse_fails_without_args() -> Result<()> {
+    CliTest::new()?.command().assert().failure();
+    Ok(())
 }
 
 #[test]
-fn test_cli_parse_success() {
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
+fn test_cli_report_fails_without_file() -> Result<()> {
+    CliTest::new()?.command().arg("report").assert().failure();
+    Ok(())
+}
+
+#[test]
+fn test_cli_parse_success() -> Result<()> {
+    let test = CliTest::new()?;
+    let mut cmd = test.command();
     cmd.arg("parse")
-        .arg("../../tests/inputs/Simple.cgt")
+        .arg(repo_path("tests/inputs/Simple.cgt"))
         .assert()
         .success();
+    Ok(())
 }
 
 /// Stems of every fixture in `tests/inputs`, sorted for deterministic ordering.
-fn fixture_stems() -> Vec<String> {
-    let mut stems: Vec<String> = fs::read_dir("../../tests/inputs")
-        .unwrap_or_else(|e| panic!("Failed to read tests/inputs: {}", e))
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().is_some_and(|ext| ext == "cgt"))
-        .filter_map(|path| {
-            path.file_stem()
+fn fixture_stems() -> Result<Vec<String>> {
+    let mut stems = Vec::new();
+    for entry in fs::read_dir(repo_path("tests/inputs"))? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "cgt") {
+            let stem = path
+                .file_stem()
                 .and_then(|stem| stem.to_str())
-                .map(str::to_owned)
-        })
-        .collect();
+                .with_context(|| format!("Invalid fixture name: {}", path.display()))?;
+            stems.push(stem.to_owned());
+        }
+    }
     stems.sort();
-    stems
+    Ok(stems)
 }
 
 #[test]
-fn test_plain_format_outputs() {
-    for name in fixture_stems() {
-        let input_path = format!("../../tests/inputs/{}.cgt", name);
-        let expected_path = format!("../../tests/plain/{}.txt", name);
+fn test_plain_format_outputs() -> Result<()> {
+    let test = CliTest::new()?;
+    for name in fixture_stems()? {
+        let input_path = repo_path(&format!("tests/inputs/{name}.cgt"));
+        let expected_path = repo_path(&format!("tests/plain/{name}.txt"));
 
         let expected_output = fs::read_to_string(&expected_path)
-            .unwrap_or_else(|e| panic!("Failed to read {}: {}", expected_path, e));
+            .with_context(|| format!("Failed to read {}", expected_path.display()))?;
 
-        let mut cmd = cargo_bin_cmd!("cgt-tool");
+        let mut cmd = test.command();
         let output = cmd
             .arg("report")
             .arg("--format")
             .arg("plain")
             .arg(&input_path)
             .output()
-            .unwrap_or_else(|e| panic!("Failed to run CLI for {}: {}", name, e));
+            .with_context(|| format!("Failed to run CLI for {name}"))?;
 
         assert!(
             output.status.success(),
@@ -73,20 +119,17 @@ fn test_plain_format_outputs() {
             name
         );
     }
+    Ok(())
 }
 
 #[test]
-fn test_pdf_format_generates_valid_pdfs() {
-    let temp_dir = std::env::temp_dir();
+fn test_pdf_format_generates_valid_pdfs() -> Result<()> {
+    let test = CliTest::new()?;
+    for name in fixture_stems()? {
+        let input_path = repo_path(&format!("tests/inputs/{name}.cgt"));
+        let output_path = test.work_path(&format!("{name}.pdf"));
 
-    for name in fixture_stems() {
-        let input_path = format!("../../tests/inputs/{}.cgt", name);
-        let output_path = temp_dir.join(format!("{}_test.pdf", name));
-
-        // Clean up any existing file
-        let _ = fs::remove_file(&output_path);
-
-        let mut cmd = cargo_bin_cmd!("cgt-tool");
+        let mut cmd = test.command();
         let output = cmd
             .arg("report")
             .arg("--format")
@@ -95,7 +138,7 @@ fn test_pdf_format_generates_valid_pdfs() {
             .arg(&output_path)
             .arg(&input_path)
             .output()
-            .unwrap_or_else(|e| panic!("Failed to run CLI for {}: {}", name, e));
+            .with_context(|| format!("Failed to run CLI for {name}"))?;
 
         assert!(
             output.status.success(),
@@ -104,84 +147,78 @@ fn test_pdf_format_generates_valid_pdfs() {
             String::from_utf8_lossy(&output.stderr)
         );
 
-        // Verify PDF file was created
-        assert!(
-            Path::new(&output_path).exists(),
-            "PDF file was not created for {}",
-            name
-        );
-
-        // Verify PDF header
-        let pdf_content = fs::read(&output_path)
-            .unwrap_or_else(|e| panic!("Failed to read PDF for {}: {}", name, e));
+        let pdf_content =
+            fs::read(&output_path).with_context(|| format!("Failed to read PDF for {name}"))?;
         assert!(
             pdf_content.starts_with(b"%PDF"),
             "Invalid PDF header for {}",
             name
         );
-
-        // Clean up
-        let _ = fs::remove_file(&output_path);
     }
+    Ok(())
 }
 
 #[test]
-fn test_convert_schwab_basic() {
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
+fn test_convert_schwab_basic() -> Result<()> {
+    let test = CliTest::new()?;
+    let mut cmd = test.command();
     cmd.arg("convert")
         .arg("schwab")
-        .arg("../cgt-converter/tests/fixtures/schwab/transactions_basic.json")
+        .arg(schwab_fixture("transactions_basic.json"))
         .assert()
         .success()
         .stdout(predicates::str::contains("2023-04-25 BUY XYZZ"))
         .stdout(predicates::str::contains("@ 125.50 USD"))
         .stdout(predicates::str::contains("2023-05-10 SELL XYZZ"))
         .stdout(predicates::str::contains("# Converted from Charles Schwab"));
+    Ok(())
 }
 
 #[test]
-fn test_convert_schwab_with_awards() {
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
+fn test_convert_schwab_with_awards() -> Result<()> {
+    let test = CliTest::new()?;
+    let mut cmd = test.command();
     cmd.arg("convert")
         .arg("schwab")
-        .arg("../cgt-converter/tests/fixtures/schwab/transactions_rsu.json")
+        .arg(schwab_fixture("transactions_rsu.json"))
         .arg("--awards")
-        .arg("../cgt-converter/tests/fixtures/schwab/awards.json")
+        .arg(schwab_fixture("awards.json"))
         .assert()
         .success()
         .stdout(predicates::str::contains("# RSU Vesting"))
         .stdout(predicates::str::contains(
             "2023-04-25 BUY XYZZ 67.2 @ 125.6445",
         ));
+    Ok(())
 }
 
 #[test]
-fn test_convert_schwab_rsu_without_awards_fails() {
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
+fn test_convert_schwab_rsu_without_awards_fails() -> Result<()> {
+    let test = CliTest::new()?;
+    let mut cmd = test.command();
     cmd.arg("convert")
         .arg("schwab")
-        .arg("../cgt-converter/tests/fixtures/schwab/transactions_rsu.json")
+        .arg(schwab_fixture("transactions_rsu.json"))
         .assert()
         .failure();
+    Ok(())
 }
 
 #[test]
-fn test_parse_multiple_files() {
-    // Create temp files with simple transactions
-    let temp_dir = std::env::temp_dir();
-    let file1 = temp_dir.join("multi_parse_test1.cgt");
-    let file2 = temp_dir.join("multi_parse_test2.cgt");
+fn test_parse_multiple_files() -> Result<()> {
+    let test = CliTest::new()?;
+    let file1 = test.work_path("first.cgt");
+    let file2 = test.work_path("second.cgt");
 
-    fs::write(&file1, "2018-01-01 BUY AAPL 10 @ 100.00\n").expect("Failed to write file1");
-    fs::write(&file2, "2018-01-02 BUY AAPL 5 @ 110.00\n").expect("Failed to write file2");
+    fs::write(&file1, "2018-01-01 BUY AAPL 10 @ 100.00\n")?;
+    fs::write(&file2, "2018-01-02 BUY AAPL 5 @ 110.00\n")?;
 
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
-    let output = cmd
+    let output = test
+        .command()
         .arg("parse")
         .arg(&file1)
         .arg(&file2)
-        .output()
-        .expect("Failed to run CLI");
+        .output()?;
 
     assert!(output.status.success(), "CLI should succeed");
 
@@ -189,25 +226,19 @@ fn test_parse_multiple_files() {
     // Should contain both transactions
     assert!(stdout.contains("2018-01-01"), "Should contain first date");
     assert!(stdout.contains("2018-01-02"), "Should contain second date");
-
-    // Clean up
-    let _ = fs::remove_file(&file1);
-    let _ = fs::remove_file(&file2);
+    Ok(())
 }
 
 #[test]
-fn test_report_multiple_files() {
-    // Create temp files with transactions for same tax year
-    let temp_dir = std::env::temp_dir();
-    let file1 = temp_dir.join("multi_report_test1.cgt");
-    let file2 = temp_dir.join("multi_report_test2.cgt");
+fn test_report_multiple_files() -> Result<()> {
+    let test = CliTest::new()?;
+    let file1 = test.work_path("buy.cgt");
+    let file2 = test.work_path("sell.cgt");
 
-    // File 1: Buy transaction
-    fs::write(&file1, "2018-08-01 BUY AAPL 10 @ 100.00\n").expect("Failed to write file1");
-    // File 2: Sell transaction
-    fs::write(&file2, "2018-08-02 SELL AAPL 10 @ 110.00\n").expect("Failed to write file2");
+    fs::write(&file1, "2018-08-01 BUY AAPL 10 @ 100.00\n")?;
+    fs::write(&file2, "2018-08-02 SELL AAPL 10 @ 110.00\n")?;
 
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
+    let mut cmd = test.command();
     let output = cmd
         .arg("report")
         .arg("--year")
@@ -216,8 +247,7 @@ fn test_report_multiple_files() {
         .arg("plain")
         .arg(&file1)
         .arg(&file2)
-        .output()
-        .expect("Failed to run CLI");
+        .output()?;
 
     assert!(
         output.status.success(),
@@ -229,26 +259,19 @@ fn test_report_multiple_files() {
     // Should show a gain from the combined transactions
     assert!(stdout.contains("AAPL"), "Should contain ticker");
     assert!(stdout.contains("2018/19"), "Should show tax year");
-
-    // Clean up
-    let _ = fs::remove_file(&file1);
-    let _ = fs::remove_file(&file2);
+    Ok(())
 }
 
 #[test]
-fn test_pdf_multiple_files_default_filename() {
-    let temp_dir = std::env::temp_dir();
-    let file1 = temp_dir.join("pdf_multi_test1.cgt");
-    let file2 = temp_dir.join("pdf_multi_test2.cgt");
-    let expected_output = temp_dir.join("report.pdf");
+fn test_pdf_multiple_files_default_filename() -> Result<()> {
+    let test = CliTest::new()?;
+    let file1 = test.work_path("buy.cgt");
+    let file2 = test.work_path("sell.cgt");
 
-    // Clean up any existing file first
-    let _ = fs::remove_file(&expected_output);
+    fs::write(&file1, "2018-08-01 BUY AAPL 10 @ 100.00\n")?;
+    fs::write(&file2, "2018-08-02 SELL AAPL 10 @ 110.00\n")?;
 
-    fs::write(&file1, "2018-08-01 BUY AAPL 10 @ 100.00\n").expect("Failed to write file1");
-    fs::write(&file2, "2018-08-02 SELL AAPL 10 @ 110.00\n").expect("Failed to write file2");
-
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
+    let mut cmd = test.command();
     let output = cmd
         .arg("report")
         .arg("--year")
@@ -257,9 +280,7 @@ fn test_pdf_multiple_files_default_filename() {
         .arg("pdf")
         .arg(&file1)
         .arg(&file2)
-        .current_dir(&temp_dir)
-        .output()
-        .expect("Failed to run CLI");
+        .output()?;
 
     assert!(
         output.status.success(),
@@ -272,29 +293,25 @@ fn test_pdf_multiple_files_default_filename() {
         stdout.contains("report.pdf"),
         "Should output to report.pdf for multiple files"
     );
-
-    // Clean up
-    let _ = fs::remove_file(&file1);
-    let _ = fs::remove_file(&file2);
-    let _ = fs::remove_file(&expected_output);
+    assert!(fs::read(test.work_path("report.pdf"))?.starts_with(b"%PDF"));
+    Ok(())
 }
 
 #[test]
-fn test_pdf_overwrite_protection() {
-    let temp_dir = std::env::temp_dir();
-    let input_file = temp_dir.join("pdf_overwrite_test.cgt");
-    let existing_pdf = temp_dir.join("pdf_overwrite_test.pdf");
+fn test_pdf_overwrite_protection() -> Result<()> {
+    let test = CliTest::new()?;
+    let input_file = test.work_path("input.cgt");
+    let existing_pdf = test.work_path("input.pdf");
 
     fs::write(
         &input_file,
         "2018-08-01 BUY AAPL 10 @ 100.00\n2018-08-02 SELL AAPL 10 @ 110.00\n",
-    )
-    .expect("Failed to write input file");
+    )?;
 
     // Create an existing PDF file that should not be overwritten
-    fs::write(&existing_pdf, "existing content").expect("Failed to create existing PDF");
+    fs::write(&existing_pdf, "existing content")?;
 
-    let mut cmd = cargo_bin_cmd!("cgt-tool");
+    let mut cmd = test.command();
     let output = cmd
         .arg("report")
         .arg("--year")
@@ -302,9 +319,7 @@ fn test_pdf_overwrite_protection() {
         .arg("--format")
         .arg("pdf")
         .arg(&input_file)
-        .current_dir(&temp_dir)
-        .output()
-        .expect("Failed to run CLI");
+        .output()?;
 
     // Should fail because file exists
     assert!(
@@ -325,12 +340,9 @@ fn test_pdf_overwrite_protection() {
     );
 
     // Verify existing file was not modified
-    let content = fs::read_to_string(&existing_pdf).expect("Failed to read existing PDF");
+    let content = fs::read_to_string(&existing_pdf)?;
     assert_eq!(content, "existing content", "File should not be modified");
-
-    // Clean up
-    let _ = fs::remove_file(&input_file);
-    let _ = fs::remove_file(&existing_pdf);
+    Ok(())
 }
 #[test]
 fn web_example_generates_a_report() -> Result<(), Box<dyn std::error::Error>> {
