@@ -1,12 +1,13 @@
 """Offline rates and semantic capability regressions."""
 
+import json
 import tempfile
 import unittest
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from cross_validation.adapters import capability_issues
+from cross_validation.adapters import prepare_oracle
 from cross_validation.models import ValidationError
 from cross_validation.rates import load_rates, rates_for_dates, to_gbp
 from cross_validation.transactions import decode_transactions
@@ -39,10 +40,17 @@ class FrozenRatesTests(unittest.TestCase):
             self.assertEqual(
                 to_gbp(transaction.price, transaction.date, rates), Decimal(100)
             )
-        self.assertEqual(capability_issues("cgt-calc", transactions), ())
-        self.assertTrue(
-            any(issue.fatal for issue in capability_issues("cgtcalc", transactions))
+        rates_path = Path("/rates.csv")
+        python = prepare_oracle("cgt-calc", transactions, rates_path)
+        self.assertEqual(python.issues, ())
+        self.assertEqual(python.evidence, python.request)
+        self.assertEqual(
+            json.loads(python.request or "")["transactions"][0]["price"],
+            {"amount": "126.51", "currency": "USD"},
         )
+        swift = prepare_oracle("cgtcalc", transactions, rates_path)
+        self.assertTrue(any(issue.fatal for issue in swift.issues))
+        self.assertIsNone(swift.request)
 
     def test_missing_duplicate_nonfinite_or_conflicting_rates_fail(self) -> None:
         for rows in (
@@ -78,14 +86,24 @@ class FrozenRatesTests(unittest.TestCase):
                 {
                     "date": "2024-01-15",
                     "ticker": "CAPRETURN",
+                    "action": "BUY",
+                    "amount": "2",
+                    "price": {"amount": "10", "currency": "GBP"},
+                    "fees": {"amount": "1", "currency": "GBP"},
+                },
+                {
+                    "date": "2024-01-15",
+                    "ticker": "CAPRETURN",
                     "action": "DIVIDEND",
                     "total_value": {"amount": "1", "currency": "USD"},
                     "tax_paid": {"amount": "0.1", "currency": "USD"},
-                }
+                },
             ]
         )
-        issues = capability_issues("cgtcalc", transactions)
-        self.assertTrue(issues)
+        swift = prepare_oracle("cgtcalc", transactions, Path("/rates.csv"))
+        self.assertEqual(swift.evidence, "BUY 15/01/2024 CAPRETURN 2 10 1\n")
+        self.assertEqual(json.loads(swift.request or ""), {"input": swift.evidence})
+        self.assertTrue(swift.issues)
         self.assertTrue(
-            all(not issue.fatal and issue.group == "income" for issue in issues)
+            all(not issue.fatal and issue.group == "income" for issue in swift.issues)
         )

@@ -10,8 +10,9 @@ from pathlib import Path, PurePosixPath
 from typing import cast
 from urllib.parse import urlsplit
 
-from .adapters import ORACLE_VERSIONS, _sum, decode_json, derived_years
+from .adapters import COMPARISON_GROUPS, ORACLE_NAMES, _sum, decode_json, derived_years
 from .models import (
+    ComparisonResult,
     Disposal,
     Finding,
     FindingKind,
@@ -33,7 +34,6 @@ _ANNUAL = (
 )
 _INCOME = ("dividend_income", "dividend_tax_paid")
 _DISPOSAL_MONEY = ("gross_proceeds", "proceeds", "allowable_cost", "gain_or_loss")
-_GROUPS = ("disposals", "matches", "years", "holdings", "income", "leg_money")
 
 
 def _money(value: Decimal) -> Decimal:
@@ -62,6 +62,8 @@ def _finding(
     oracle: Decimal | int | str | None,
     reason: str = "Values differ after complete-disposal penny normalization",
     kind: FindingKind = "difference",
+    *,
+    group: str | None = None,
 ) -> Finding:
     numeric = (Decimal, int)
     delta = (
@@ -78,26 +80,8 @@ def _finding(
         _wire(oracle),
         delta,
         reason,
+        group=group,
     )
-
-
-def _compare(
-    findings: list[Finding],
-    report: NormalizedReport,
-    identity: OracleIdentity,
-    field: str,
-    tool: Decimal | int | str | None,
-    oracle: Decimal | int | str | None,
-) -> None:
-    if tool != oracle:
-        reason = (
-            "Missing cgt-tool value"
-            if tool is None
-            else "Missing oracle value"
-            if oracle is None
-            else "Values differ; no numerical tolerance is permitted"
-        )
-        findings.append(_finding(report, identity, field, tool, oracle, reason))
 
 
 def _match_quantities(disposal: Disposal) -> dict[str, Decimal]:
@@ -117,13 +101,37 @@ def _income(report: NormalizedReport) -> dict[str, dict[str, Decimal | int]]:
 def compare_reports(
     tool: NormalizedReport,
     oracle: NormalizedReport,
-) -> tuple[Finding, ...]:
-    """Compare all available keyed observations; never rank one oracle over another."""
+) -> ComparisonResult:
+    """Compare available observations and record which identities had evidence on both sides."""
     findings: list[Finding] = []
     identity = oracle.identity
     supported = tool.capabilities.compared & oracle.capabilities.compared
+    observed: dict[str, list[str]] = {}
+
+    def record(group: str, key: str) -> None:
+        observed.setdefault(group, []).append(key)
+
+    def compare(
+        group: str,
+        field: str,
+        left: Decimal | int | str | None,
+        right: Decimal | int | str | None,
+    ) -> None:
+        if left == right:
+            return
+        reason = (
+            "Missing cgt-tool value"
+            if left is None
+            else "Missing oracle value"
+            if right is None
+            else "Values differ; no numerical tolerance is permitted"
+        )
+        findings.append(
+            _finding(tool, identity, field, left, right, reason, group=group)
+        )
+
     for group in sorted(
-        set(_GROUPS)
+        set(COMPARISON_GROUPS)
         | tool.capabilities.unavailable.keys()
         | oracle.capabilities.unavailable.keys()
     ):
@@ -142,6 +150,7 @@ def compare_reports(
                     None,
                     "; ".join(reasons) or "Field group is not declared comparable",
                     "unsupported",
+                    group=group,
                 )
             )
 
@@ -150,16 +159,15 @@ def compare_reports(
             left = tool.disposals.get(key)
             right = oracle.disposals.get(key)
             if left is None or right is None:
-                _compare(
-                    findings,
-                    tool,
-                    identity,
+                compare(
+                    "disposals" if "disposals" in supported else "matches",
                     _path("disposals", key),
                     left.key if left else None,
                     right.key if right else None,
                 )
                 continue
             if "disposals" in supported:
+                record("disposals", key)
                 for field in ("date", "ticker", "period", "quantity", *_DISPOSAL_MONEY):
                     a = getattr(left, field)
                     b = getattr(right, field)
@@ -167,17 +175,15 @@ def compare_reports(
                         a, b = a.isoformat(), b.isoformat()
                     elif field in _DISPOSAL_MONEY:
                         a, b = _money(a), _money(b)
-                    _compare(
-                        findings, tool, identity, _path("disposals", key, field), a, b
-                    )
+                    compare("disposals", _path("disposals", key, field), a, b)
             if "matches" in supported:
                 left_matches = _match_quantities(left)
                 right_matches = _match_quantities(right)
+                if left_matches and right_matches:
+                    record("matches", key)
                 for match_key in sorted(left_matches.keys() | right_matches.keys()):
-                    _compare(
-                        findings,
-                        tool,
-                        identity,
+                    compare(
+                        "matches",
                         _path("disposals", key, "matches", match_key, "quantity"),
                         left_matches.get(match_key),
                         right_matches.get(match_key),
@@ -193,28 +199,49 @@ def compare_reports(
             tuple(oracle.disposals.values()),
             _income(oracle) if include_income else {},
         )
-        fields = ((*_ANNUAL,) if "years" in supported else ()) + (
-            _INCOME if include_income else ()
-        )
+        fields = (
+            tuple(("years", field) for field in _ANNUAL) if "years" in supported else ()
+        ) + (tuple(("income", field) for field in _INCOME) if include_income else ())
         for period in sorted(left_years.keys() | right_years.keys()):
             left_values = left_years.get(period)
             right_values = right_years.get(period)
             if left_values is None or right_values is None:
-                _compare(
-                    findings,
-                    tool,
-                    identity,
+                present = (
+                    left_values if left_values is not None else right_years[period]
+                )
+                compare(
+                    "years"
+                    if "years" in supported and present["disposal_count"]
+                    else "income",
                     _path("years", period),
                     period if left_values is not None else None,
                     period if right_values is not None else None,
                 )
                 continue
-            for field in fields:
+            if "years" in supported and (
+                left_values["disposal_count"] or right_values["disposal_count"]
+            ):
+                record("years", period)
+            if (
+                include_income
+                and all(
+                    field in values
+                    for values in (left_values, right_values)
+                    for field in _INCOME
+                )
+                and any(
+                    values[field]
+                    for values in (left_values, right_values)
+                    for field in _INCOME
+                )
+            ):
+                record("income", period)
+            for group, field in fields:
                 a, b = left_values.get(field), right_values.get(field)
                 if field != "disposal_count":
                     a = _money(Decimal(a)) if a is not None else None
                     b = _money(Decimal(b)) if b is not None else None
-                _compare(findings, tool, identity, _path("years", period, field), a, b)
+                compare(group, _path("years", period, field), a, b)
 
     if "holdings" in supported:
         left_holdings = {
@@ -231,27 +258,22 @@ def compare_reports(
             left_holding = left_holdings.get(ticker)
             right_holding = right_holdings.get(ticker)
             if left_holding is None or right_holding is None:
-                _compare(
-                    findings,
-                    tool,
-                    identity,
+                compare(
+                    "holdings",
                     _path("holdings", ticker),
                     ticker if left_holding else None,
                     ticker if right_holding else None,
                 )
                 continue
-            _compare(
-                findings,
-                tool,
-                identity,
+            record("holdings", ticker)
+            compare(
+                "holdings",
                 _path("holdings", ticker, "quantity"),
                 left_holding.quantity,
                 right_holding.quantity,
             )
             a, b = _money(left_holding.total_cost), _money(right_holding.total_cost)
-            _compare(
-                findings, tool, identity, _path("holdings", ticker, "total_cost"), a, b
-            )
+            compare("holdings", _path("holdings", ticker, "total_cost"), a, b)
             if a == b and left_holding.total_cost != right_holding.total_cost:
                 findings.append(
                     _finding(
@@ -262,9 +284,12 @@ def compare_reports(
                         right_holding.total_cost,
                         "Raw holding costs differ below penny-normalized precision",
                         "precision_only",
+                        group="holdings",
                     )
                 )
-    return tuple(findings)
+    return ComparisonResult(
+        tuple(findings), {group: tuple(keys) for group, keys in observed.items()}
+    )
 
 
 def _period(day: date) -> str:
@@ -592,7 +617,7 @@ def load_expectations(path: Path) -> tuple[Expectation, ...]:
             )
         if not re.fullmatch(r"[0-9a-f]{64}", text["input_sha256"]):
             raise ValidationError(f"{context}.input_sha256 must be a lowercase SHA-256")
-        if text["oracle"] not in ORACLE_VERSIONS:
+        if text["oracle"] not in ORACLE_NAMES:
             raise ValidationError(f"{context}.oracle is not a supported oracle")
         if (
             any(character.isspace() for character in text["oracle_version"])

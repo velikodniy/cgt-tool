@@ -11,18 +11,17 @@ from typing import cast
 
 from cross_validation.adapters import (
     FIELD_GROUPS,
-    SWIFT_REVISION,
     OracleRejected,
     decode_json,
     decode_oracle_report,
     decode_tool_report,
     derived_years,
+    oracle_identity,
 )
 from cross_validation.comparison import compare_reports
 from cross_validation.models import (
     Disposal,
     OracleIdentity,
-    Reorganization,
     ValidationError,
 )
 
@@ -450,8 +449,7 @@ class OracleReportTests(unittest.TestCase):
     def test_swift_split_projects_exact_quantities_without_hiding_attribution(
         self,
     ) -> None:
-        swift = OracleIdentity("cgtcalc", SWIFT_REVISION)
-        split = Reorganization(date(2024, 2, 2), "ABC", 2, "SPLIT", Decimal(3))
+        swift = oracle_identity("cgtcalc")
         tool = decode_tool_report(
             decode_json((ROOT / "tests/json/SplitThirds.json").read_text())
         )
@@ -496,10 +494,10 @@ class OracleReportTests(unittest.TestCase):
         )
 
         def differences() -> list[str]:
-            oracle = decode_oracle_report(wire, swift, transactions=[split])
+            oracle = decode_oracle_report(wire, swift)
             return [
                 item.field
-                for item in compare_reports(tool, oracle)
+                for item in compare_reports(tool, oracle).findings
                 if item.kind == "difference"
             ]
 
@@ -518,11 +516,10 @@ class OracleReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "rounds to zero"):
             differences()
 
-    def test_swift_split_retains_exact_quantities_and_uses_96_bit_coefficient(
+    def test_swift_retains_exact_quantities_and_uses_96_bit_coefficient(
         self,
     ) -> None:
-        swift = OracleIdentity("cgtcalc", SWIFT_REVISION)
-        split = Reorganization(date(2024, 2, 2), "ABC", 0, "SPLIT", Decimal(3))
+        swift = oracle_identity("cgtcalc")
         wire = oracle_wire()
         wire["oracle"] = {"name": swift.name, "version": swift.version}
         wire["holdings"] = [
@@ -532,18 +529,16 @@ class OracleReportTests(unittest.TestCase):
                 "total_cost": "0",
             },
             {
-                "ticker": "XYZ",
-                "quantity": "8.1000000000000000000000000005",
+                "ticker": "R0",
+                "quantity": "467.25000000000000000000000000000000007",
                 "total_cost": "0",
             },
         ]
-        report = decode_oracle_report(wire, swift, transactions=[split])
+        report = decode_oracle_report(wire, swift)
         self.assertEqual(
             report.holdings["ABC"].quantity, Decimal("8.100000000000000000000000001")
         )
-        self.assertEqual(
-            report.holdings["XYZ"].quantity, Decimal("8.1000000000000000000000000005")
-        )
+        self.assertEqual(report.holdings["R0"].quantity, Decimal("467.25"))
         wire["holdings"] = [
             {
                 "ticker": "ABC",
@@ -551,9 +546,33 @@ class OracleReportTests(unittest.TestCase):
                 "total_cost": "0",
             }
         ]
-        report = decode_oracle_report(wire, swift, transactions=[split])
+        report = decode_oracle_report(wire, swift)
         self.assertEqual(
             report.holdings["ABC"].quantity, Decimal("1.0000000000000000000000000001")
+        )
+
+    def test_swift_prorated_repurchase_keeps_date_and_last_supported_digit(
+        self,
+    ) -> None:
+        swift = oracle_identity("cgtcalc")
+        wire = oracle_wire()
+        wire["oracle"] = {"name": swift.name, "version": swift.version}
+        sale = oracle_disposal(wire)
+        purchase = {
+            "rule": "BedAndBreakfast",
+            "quantity": "17.9999999999999999999999999999999999999",
+            "acquisition_date": "2024-06-06",
+        }
+        sale.update(quantity="18", matches=[purchase])
+        report = decode_oracle_report(wire, swift)
+        match = next(iter(report.disposals.values())).matches[0]
+        self.assertEqual(match.quantity, Decimal(18))
+        self.assertEqual(match.acquisition_date, date(2024, 6, 6))
+        purchase["quantity"] = "17.999999999999999999999999999"
+        report = decode_oracle_report(wire, swift)
+        self.assertEqual(
+            next(iter(report.disposals.values())).matches[0].quantity,
+            Decimal(purchase["quantity"]),
         )
 
     def test_raw_precision_identity_and_income_are_retained(self) -> None:

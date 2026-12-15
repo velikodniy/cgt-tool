@@ -21,15 +21,16 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 from .adapters import (
-    FIELD_GROUPS,
-    ORACLE_VERSIONS,
+    COMPARISON_GROUPS,
+    ORACLE_NAMES,
     OracleRejected,
-    capability_issues,
     decode_json,
     decode_oracle_report,
     decode_tool_report,
     oracle_command,
     oracle_environment,
+    oracle_identity,
+    prepare_oracle,
 )
 from .comparison import (
     Expectation,
@@ -38,7 +39,6 @@ from .comparison import (
     load_expectations,
     validate_invariants,
 )
-from .conversion import render_cgtcalc
 from .generation import FAMILY_NAMES, GeneratedCase, generate_case
 from .invariants import check_inputs, semantic_transform_report
 from .models import (
@@ -60,8 +60,6 @@ from .transactions import (
     transaction_wire,
 )
 
-CHECK_GROUPS = (*FIELD_GROUPS, "leg_money", "tax_policy")
-
 
 @dataclass
 class Counts:
@@ -82,6 +80,7 @@ class CaseResult:
     findings: list[Finding] = field(default_factory=list)
     capabilities: dict[str, Capabilities] = field(default_factory=dict)
     checks: dict[str, dict[str, Counts]] = field(default_factory=dict)
+    observations: dict[str, Mapping[str, tuple[str, ...]]] = field(default_factory=dict)
     reports: dict[str, NormalizedReport] = field(default_factory=dict)
     executions: dict[str, ProcessResult] = field(default_factory=dict)
     converted: dict[str, str] = field(default_factory=dict)
@@ -162,16 +161,14 @@ def _fixture_name(path: Path) -> str:
         return str(path.resolve())
 
 
-def _identity(name: str) -> OracleIdentity:
-    return OracleIdentity(name, ORACLE_VERSIONS[name])
-
-
 def execution_finding(
     case: CaseResult, name: str, reason: str, *, rejected: OracleRejected | None = None
 ) -> Finding:
     return Finding(
         case.input_sha256,
-        _identity(name) if name in ORACLE_VERSIONS else OracleIdentity(name, "local"),
+        oracle_identity(name)
+        if name in ORACLE_NAMES
+        else OracleIdentity(name, "local"),
         "oracle_rejected" if rejected else "error",
         "/execution/error",
         None,
@@ -195,68 +192,37 @@ def isolated_process(
         )
 
 
-def _substantive(group: str, tool: NormalizedReport, oracle: NormalizedReport) -> bool:
-    if group == "disposals":
-        return bool(tool.disposals or oracle.disposals)
-    if group == "matches":
-        return any(
-            disposal.matches
-            for report in (tool, oracle)
-            for disposal in report.disposals.values()
-        )
-    if group == "holdings":
-        return bool(tool.holdings or oracle.holdings)
-    if group == "income":
-        return any(
-            year.get(key, Decimal(0)) != 0
-            for report in (tool, oracle)
-            for year in report.years.values()
-            for key in ("dividend_income", "dividend_tax_paid")
-        )
-    return False
-
-
-def _finding_group(finding: Finding) -> str:
-    if "/matches/" in finding.field:
-        return "matches"
-    if finding.field.startswith("/holdings/"):
-        return "holdings"
-    if "dividend_" in finding.field or "/income" in finding.field:
-        return "income"
-    return "disposals"
-
-
 def _finish_counts(case: CaseResult, context: RunContext) -> None:
-    tool = case.reports.get("cgt-tool")
     for name in context.oracles:
-        oracle = case.reports.get(name)
-        counts = {group: Counts(attempted=1) for group in CHECK_GROUPS}
+        counts = {group: Counts(attempted=1) for group in COMPARISON_GROUPS}
         case.checks[name] = counts
-        capabilities = case.capabilities.get(name)
-        failures = [
-            item
-            for item in case.findings
-            if item.oracle.name == name and item.kind in ("error", "oracle_rejected")
-        ]
+        findings = [item for item in case.findings if item.oracle.name == name]
+        unsupported = {item.group for item in findings if item.kind == "unsupported"}
+        observations = case.observations.get(name)
         for group, count in counts.items():
-            if capabilities is not None and group not in capabilities.compared:
+            if group in unsupported:
                 count.unsupported = 1
-            elif failures or tool is None or oracle is None:
+            elif observations is None:
                 count.errors = 1
-            elif _substantive(group, tool, oracle):
+            elif group in observations:
                 count.completed = 1
-        for finding in case.findings:
-            if finding.oracle.name != name:
-                continue
-            count = counts[_finding_group(finding)]
-            if finding.kind == "expected_difference":
-                count.expected += 1
-            elif finding.kind in (
+        for finding in findings:
+            if finding.kind not in (
+                "expected_difference",
                 "difference",
                 "oracle_rejected",
                 "error",
                 "stale_expectation",
             ):
+                continue
+            count = (
+                counts[finding.group]
+                if finding.group is not None
+                else counts.setdefault("run", Counts())
+            )
+            if finding.kind == "expected_difference":
+                count.expected += 1
+            else:
                 count.unexpected += 1
 
 
@@ -286,7 +252,9 @@ def persist_case(case: CaseResult, data: bytes, context: RunContext) -> None:
         "input_sha256": case.input_sha256,
         "fixture": case.fixture,
         "metadata": case.metadata,
-        "oracle_versions": {name: ORACLE_VERSIONS[name] for name in context.oracles},
+        "oracle_versions": {
+            name: oracle_identity(name).version for name in context.oracles
+        },
         "swift_oracle": context.oracles["cgtcalc"][0]
         if "cgtcalc" in context.oracles
         else None,
@@ -419,7 +387,7 @@ def check_metamorphic(
                 transformed = semantic_transform_report(transformed, inverse)
             case.findings.extend(
                 item
-                for item in compare_reports(tool, transformed)
+                for item in compare_reports(tool, transformed).findings
                 if item.kind != "unsupported"
             )
             case.findings.extend(validate_invariants(transformed))
@@ -521,60 +489,48 @@ def validate_case(
         )
         check_metamorphic(case, transactions, context)
         for name, command in context.oracles.items():
-            issues = capability_issues(name, transactions)
-            case.metadata[f"{name}_conversion_issues"] = json_value(issues)
-            fatal = [issue for issue in issues if issue.fatal]
-            if fatal:
+            preparation = prepare_oracle(name, transactions, context.rates_file)
+            case.metadata[f"{name}_conversion_issues"] = json_value(preparation.issues)
+            if preparation.request is None:
                 reason = "; ".join(
-                    f"transaction {issue.index} {issue.action}: {issue.reason}"
-                    for issue in fatal
+                    issue.message for issue in preparation.issues if issue.fatal
                 )
                 case.capabilities[name] = Capabilities(
-                    frozenset(), {group: reason for group in CHECK_GROUPS}
+                    frozenset(), {group: reason for group in COMPARISON_GROUPS}
                 )
-                for group in CHECK_GROUPS:
+                for group in COMPARISON_GROUPS:
                     case.findings.append(
                         Finding(
                             case.input_sha256,
-                            _identity(name),
+                            oracle_identity(name),
                             "unsupported",
                             f"/capabilities/{group}",
                             None,
                             None,
                             reason=reason,
+                            group=group,
                         )
                     )
                 continue
-            if name == "cgtcalc":
-                converted = render_cgtcalc(transactions).text
-                request = json.dumps({"input": converted})
-            else:
-                converted = json.dumps(
-                    [transaction_wire(tx) for tx in transactions], indent=2
-                )
-                request = json.dumps(
-                    {
-                        "transactions": [transaction_wire(tx) for tx in transactions],
-                        "rates_file": str(context.rates_file),
-                    }
-                )
-            case.converted[name] = converted
+            if preparation.evidence is not None:
+                case.converted[name] = preparation.evidence
             try:
                 output = isolated_process(
                     command,
-                    input_text=request,
+                    input_text=preparation.request,
                     timeout=60 if name == "cgtcalc" else 120,
                 )
                 case.executions[name] = output
                 oracle = decode_oracle_report(
                     decode_json(output.require_success()),
-                    _identity(name),
+                    oracle_identity(name),
                     case.input_sha256,
-                    transactions=transactions,
                 )
                 case.reports[name] = oracle
                 case.capabilities[name] = oracle.capabilities
-                case.findings.extend(compare_reports(tool, oracle))
+                comparison = compare_reports(tool, oracle)
+                case.observations[name] = comparison.observations
+                case.findings.extend(comparison.findings)
             except OracleRejected as exc:
                 case.findings.append(
                     execution_finding(case, name, str(exc), rejected=exc)
@@ -589,7 +545,9 @@ def validate_case(
             context.expectations,
             fixture=case.fixture,
             input_sha256=case.input_sha256,
-            selected_oracles={name: ORACLE_VERSIONS[name] for name in context.oracles},
+            selected_oracles={
+                name: oracle_identity(name).version for name in context.oracles
+            },
         )
     )
     _finish_counts(case, context)
@@ -624,11 +582,14 @@ def validate_case(
 def summarize(
     cases: Sequence[CaseResult], names: Sequence[str]
 ) -> dict[str, dict[str, Counts]]:
-    summary = {name: {group: Counts() for group in CHECK_GROUPS} for name in names}
+    summary = {name: {group: Counts() for group in COMPARISON_GROUPS} for name in names}
     for case in cases:
         for name, groups in case.checks.items():
+            totals = summary[name]
             for group, counts in groups.items():
-                total = summary[name][group]
+                total = totals.get(group)
+                if total is None:
+                    total = totals[group] = Counts()
                 for item in fields(Counts):
                     setattr(
                         total,
@@ -668,7 +629,7 @@ def _provenance(
         ),
         "oracles": {
             name: {
-                "version": ORACLE_VERSIONS[name],
+                "version": oracle_identity(name).version,
                 "command": list(argv),
                 "binary_sha256": _file_hash(Path(argv[0])),
             }
@@ -680,7 +641,9 @@ def _provenance(
 def _preflight(oracles: Mapping[str, Sequence[str]]) -> None:
     for name, command in oracles.items():
         result = isolated_process([*command, "--identity"], timeout=60)
-        decode_oracle_report(decode_json(result.require_success()), _identity(name))
+        decode_oracle_report(
+            decode_json(result.require_success()), oracle_identity(name)
+        )
 
 
 def _replay(path: Path) -> ReplayInput:
@@ -692,7 +655,7 @@ def _replay(path: Path) -> ReplayInput:
         not isinstance(versions, dict)
         or not versions
         or any(
-            not isinstance(version, str) or version != ORACLE_VERSIONS.get(name)
+            name not in ORACLE_NAMES or version != oracle_identity(name).version
             for name, version in versions.items()
         )
     ):
@@ -755,22 +718,20 @@ def validate_generated(
 
 
 def _motif_completed(case: CaseResult, name: str, family: str) -> bool:
-    group = "income" if family == "cash_income" else "disposals"
-    if not case.checks[name][group].completed:
-        return False
-    tool, oracle = case.reports.get("cgt-tool"), case.reports.get(name)
-    if tool is None or oracle is None:
-        return False
+    observed = case.observations.get(name, {})
     if family == "cash_income":
-        return "2021/22" in tool.years and "2021/22" in oracle.years
+        return "2021/22" in observed.get("income", ())
+    compared_disposals = observed.get("disposals", ())
+    if not compared_disposals:
+        return False
     motif_tickers = {tx.ticker for tx in case.canonical_transactions} - {
         "R0",
         "R1",
         "R2",
     }
+    tool = case.reports["cgt-tool"]
     return any(
-        key in oracle.disposals and row.ticker in motif_tickers
-        for key, row in tool.disposals.items()
+        tool.disposals[key].ticker in motif_tickers for key in compared_disposals
     )
 
 
@@ -895,7 +856,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--oracles",
         nargs="+",
-        choices=tuple(ORACLE_VERSIONS),
+        choices=ORACLE_NAMES,
         default=None,
     )
     parser.add_argument("--swift-oracle", type=Path)
@@ -926,7 +887,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("Supply input files, --generate, or --replay")
     artifacts = args.artifacts.resolve()
     output_path = args.json.resolve() if args.json else artifacts / "results.json"
-    names = list(dict.fromkeys(args.oracles or ORACLE_VERSIONS))
+    names = list(dict.fromkeys(args.oracles or ORACLE_NAMES))
     cases: list[CaseResult] = []
     errors: list[str] = []
     provenance: dict[str, JsonValue] = {}

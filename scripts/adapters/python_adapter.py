@@ -17,6 +17,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from cross_validation.adapters import python_eligibility
 from cross_validation.models import (
     Accumulation,
     Dividend,
@@ -100,32 +101,6 @@ def decode_request(text: str) -> tuple[tuple[Transaction, ...], Path]:
     if not isinstance(path, str) or not Path(path).is_absolute():
         raise ValidationError("rates_file must be an absolute path")
     return decode_transactions(record["transactions"]), Path(path)
-
-
-def unsupported_reasons(transactions: Sequence[Transaction]) -> tuple[str, ...]:
-    reasons: list[str] = []
-    for tx in transactions:
-        prefix = f"transaction {tx.index} {tx.action}: "
-        if isinstance(tx, Accumulation) and tx.amount == 0:
-            continue
-        if isinstance(tx, Trade):
-            if tx.fees.amount != 0 and tx.fees.currency != tx.price.currency:
-                reasons.append(
-                    prefix + "nonzero fees and price have different currencies"
-                )
-        elif isinstance(tx, Dividend):
-            if (
-                tx.tax_paid.amount != 0
-                and tx.tax_paid.currency != tx.total_value.currency
-            ):
-                reasons.append(
-                    prefix + "nonzero tax and income have different currencies"
-                )
-        else:
-            reasons.append(
-                prefix + "capital operation is not representable by cgt-calc"
-            )
-    return tuple(reasons)
 
 
 def tax_year(day: date) -> int:
@@ -384,9 +359,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "schema_error", f"{type(error).__name__}: {error}"
                 )
             else:
-                reasons = unsupported_reasons(transactions)
-                if reasons:
-                    result = error_result("unsupported", "; ".join(reasons))
+                issues = python_eligibility(transactions)
+                if issues:
+                    result = error_result(
+                        "unsupported", "; ".join(issue.message for issue in issues)
+                    )
                 else:
                     # Upstream uses print for progress. Even imports must not
                     # contaminate the single JSON document on stdout.

@@ -119,20 +119,27 @@ comparison policy, generation, and reporting. The harness itself uses only the
 Python standard library; oracle and quality-tool dependencies are locked separately.
 
 Money is compared exactly after whole-disposal penny rounding, with no error
-allowance. Quantities are compared exactly. For assets with a split or consolidation,
-the Swift adapter first converts its share quantities to the public Rust decimal
-representation. It rounds cumulative match quantities in matching order, then
-subtracts consecutive endpoints without merging rules or acquisition dates.
+allowance. Quantities are compared exactly. The Swift adapter first converts
+derived match and holding quantities to the public Rust decimal representation.
+Splits, consolidations, and prorating purchases across lots can all produce
+more digits than that representation supports. The adapter rounds cumulative
+match quantities in matching order, then subtracts consecutive endpoints
+without merging rules or acquisition dates. It rejects a nonzero quantity that
+would round to zero.
 Subpenny holding-cost differences remain visible as
 `precision_only`; individual displayed-leg money is not an independent oracle field.
 Exemptions and taxable gain are checked internally; external allowance and
 carried-loss policies are explicitly listed as unavailable `tax_policy` comparisons.
 Missing fields, missing years, malformed results, execution failures, and identity
 drift fail closed. One calculator agreeing cannot override another disagreeing.
+The pinned Python calculator cannot use trades dated before 1 January 2010.
+It also cannot combine cash dividends in different currencies for the same ticker and date.
 
 Every capability gap and discrepancy appears in text and JSON. An explicitly
 unsupported history is not a completed comparison. Each selected oracle must
 complete substantive checks; incomplete coverage is labeled `PASS WITH COVERAGE GAPS`.
+Completed checks record observations compared on both sides, not just data present
+in either report. The annual totals and cash income checks have separate coverage.
 The only accepted discrepancies are exact, reviewed entries in
 [`expected-discrepancies.json`](../tests/reference/expected-discrepancies.json),
 bound to input hash, oracle revision, field, kind, and both values. Changed or
@@ -169,6 +176,8 @@ Printed replay commands quote paths and select that record explicitly.
 debug/release binary is selected, with a Cargo build fallback resolved before
 isolating calculation HOME and working directories. `CGT_SWIFT_ORACLE_BIN` or
 `--swift-oracle` selects a bridge whose reported pinned identity is still verified.
+The runner reads the expected Swift revision from
+[`Package.resolved`](../scripts/adapters/swift/Package.resolved).
 `--oracles cgt-calc` explicitly selects only Python; both oracles are required by default.
 The [cross-validation workflow](../.github/workflows/cross-validate.yml) contains
 the pinned build, smoke, generated-history, and artifact commands.

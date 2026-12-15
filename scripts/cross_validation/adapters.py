@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import cast
@@ -16,6 +17,7 @@ from typing import cast
 from .conversion import render_cgtcalc
 from .models import (
     Accumulation,
+    AdapterPreparation,
     Capabilities,
     CapabilityIssue,
     CapitalReturn,
@@ -38,12 +40,39 @@ from .transactions import (
     _string,
     _unique_object,
     decode_transactions,
+    transaction_wire,
 )
 
 PYTHON_VERSION = "2.0.0"
-SWIFT_REVISION = "29adf5bf39f870d4098bc828f356864190e41969"
-ORACLE_VERSIONS = {"cgt-calc": PYTHON_VERSION, "cgtcalc": SWIFT_REVISION}
+ORACLE_NAMES = ("cgt-calc", "cgtcalc")
 FIELD_GROUPS = ("disposals", "matches", "holdings", "income")
+COMPARISON_GROUPS = (*FIELD_GROUPS, "years", "leg_money", "tax_policy")
+_PYTHON_TRADE_START = date(2010, 1, 1)
+
+
+@cache
+def _swift_revision(path: Path) -> str:
+    lock = _object(decode_json(path.read_text(encoding="utf-8")), str(path))
+    pins = _array(lock.get("pins"), "Package.resolved.pins")
+    resolved = [_object(pin, "Package.resolved pin") for pin in pins]
+    swift = [pin for pin in resolved if pin.get("identity") == "cgtcalc"]
+    if len(swift) != 1:
+        raise ValidationError(f"{path}: expected exactly one cgtcalc pin")
+    state = _object(swift[0].get("state"), "cgtcalc pin state")
+    revision = state.get("revision")
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValidationError(f"{path}: expected a full cgtcalc Git revision")
+    return revision
+
+
+def oracle_identity(name: str) -> OracleIdentity:
+    if name == "cgt-calc":
+        return OracleIdentity(name, PYTHON_VERSION)
+    if name == "cgtcalc":
+        return OracleIdentity(
+            name, _swift_revision(REPO / "scripts/adapters/swift/Package.resolved")
+        )
+    raise ValidationError(f"Unknown oracle {name!r}")
 
 
 def oracle_command(name: str, swift_path: Path | None = None) -> list[str]:
@@ -72,41 +101,66 @@ def oracle_environment(home: Path) -> dict[str, str]:
     }
 
 
-def capability_issues(
-    name: str, transactions: Sequence[Transaction]
+def python_eligibility(
+    transactions: Sequence[Transaction],
 ) -> tuple[CapabilityIssue, ...]:
-    if name == "cgtcalc":
-        return render_cgtcalc(transactions).issues
-    if name != "cgt-calc":
-        raise ValidationError(f"Unknown oracle {name!r}")
+    """Identify inputs the pinned Python calculator cannot represent faithfully."""
     issues: list[CapabilityIssue] = []
-    for transaction in transactions:
+    dividend_currencies: dict[tuple[str, date], str] = {}
+    for tx in transactions:
         reason: str | None = None
-        if isinstance(transaction, (CapitalReturn, Reorganization)):
-            reason = "Python adapter cannot represent quantity/cost-changing corporate actions"
-        elif isinstance(transaction, Accumulation) and transaction.amount != 0:
-            reason = (
-                "Python adapter cannot represent accumulation cost and income semantics"
-            )
-        elif isinstance(transaction, Trade):
-            if (
-                transaction.fees.amount != 0
-                and transaction.fees.currency != transaction.price.currency
-            ):
+        group = "capital"
+        if isinstance(tx, (CapitalReturn, Reorganization)):
+            reason = "Corporate action is not representable by cgt-calc"
+        elif isinstance(tx, Accumulation) and tx.amount != 0:
+            reason = "Accumulation cost and income are not representable by cgt-calc"
+        elif isinstance(tx, Trade):
+            # The upstream capital calculation starts at INTERNAL_START_DATE.
+            if tx.date < _PYTHON_TRADE_START:
+                reason = f"cgt-calc starts trading history on {_PYTHON_TRADE_START}"
+            elif tx.fees.amount != 0 and tx.fees.currency != tx.price.currency:
                 reason = "Trade and nonzero fee have independent currencies"
-        elif isinstance(transaction, Dividend):
-            if (
-                transaction.tax_paid.amount != 0
-                and transaction.tax_paid.currency != transaction.total_value.currency
-            ):
+        elif isinstance(tx, Dividend):
+            group = "income"
+            currency = tx.total_value.currency
+            if tx.tax_paid.amount != 0 and tx.tax_paid.currency != currency:
                 reason = "Income and nonzero tax have independent currencies"
-        if reason is not None:
-            issues.append(
-                CapabilityIssue(
-                    transaction.index, transaction.action, "capital", reason
+            elif (
+                dividend_currencies.setdefault((tx.ticker, tx.date), currency)
+                != currency
+            ):
+                reason = (
+                    "Dividends for the same ticker and date have different currencies"
                 )
-            )
+        if reason is not None:
+            issues.append(CapabilityIssue(tx.index, tx.action, group, reason))
     return tuple(issues)
+
+
+def prepare_oracle(
+    name: str, transactions: Sequence[Transaction], rates_file: Path
+) -> AdapterPreparation:
+    """Prepare the exact adapter request and its retained input evidence once."""
+    if name == "cgtcalc":
+        converted = render_cgtcalc(transactions)
+        if not converted.supported:
+            return AdapterPreparation(converted.issues)
+        return AdapterPreparation(
+            converted.issues, converted.text, json.dumps({"input": converted.text})
+        )
+    if name == "cgt-calc":
+        issues = python_eligibility(transactions)
+        if issues:
+            return AdapterPreparation(issues)
+        request = json.dumps(
+            {
+                "transactions": [transaction_wire(tx) for tx in transactions],
+                "rates_file": str(rates_file),
+            },
+            indent=2,
+        )
+        return AdapterPreparation(issues, request, request)
+    raise ValidationError(f"Unknown oracle {name!r}")
 
 
 _ANNUAL_MONEY_FIELDS = frozenset(
@@ -240,12 +294,18 @@ def _public_share(value: Decimal) -> Decimal:
                     raise ValidationError(
                         f"Swift share quantity rounds to zero: {value}"
                     )
-                return rounded
+                return value if rounded == value else rounded
     raise ValidationError(f"Cannot convert Swift share quantity: {value}")
 
 
 def _swift_matches(matches: tuple[Match, ...]) -> tuple[Match, ...]:
-    if all(_public_share(match.quantity) == match.quantity for match in matches):
+    # Reject underflow even on a later leg, where the preceding rounding
+    # residue could otherwise make a tiny match appear representable.
+    exact = True
+    for match in matches:
+        if _public_share(match.quantity) != match.quantity:
+            exact = False
+    if exact:
         return matches
     # Use differences between rounded cumulative endpoints in matching order.
     # Do not use the reported sale quantity as an endpoint: it is a separate check.
@@ -345,7 +405,7 @@ def _disposal(value: object, context: str, *, period: str | None = None) -> Disp
     )
 
 
-def _holdings(value: object) -> Mapping[str, Holding]:
+def _holdings(value: object, *, swift: bool = False) -> Mapping[str, Holding]:
     holdings: dict[str, Holding] = {}
     seen: set[str] = set()
     for index, item in enumerate(_array(value, "holdings")):
@@ -357,6 +417,8 @@ def _holdings(value: object) -> Mapping[str, Holding]:
             raise ValidationError(f"{context}: duplicate holding ticker {ticker!r}")
         seen.add(ticker)
         quantity = _number(record["quantity"], f"{context}.quantity")
+        if swift:
+            quantity = _public_share(quantity)
         cost = _number(record["total_cost"], f"{context}.total_cost")
         if quantity != 0 or cost != 0:
             holdings[ticker] = Holding(ticker, quantity, cost)
@@ -496,8 +558,6 @@ def decode_oracle_report(
     value: object,
     expected: OracleIdentity,
     input_sha256: str = "",
-    *,
-    transactions: Sequence[Transaction] = (),
 ) -> NormalizedReport:
     """Require pinned identity and the complete structured adapter wire schema."""
     report = _object(value, "oracle report")
@@ -541,11 +601,9 @@ def decode_oracle_report(
             raise ValidationError(
                 f"{group}: unavailable field group contains numeric data"
             )
-    reorganized = (
-        {tx.ticker for tx in transactions if isinstance(tx, Reorganization)}
-        if actual.name == "cgtcalc"
-        else set()
-    )
+    # Swift also prorates ordinary B&B purchases across same-day lots.
+    # The wire precision of derived quantities is independent of the input mix.
+    swift = actual.name == "cgtcalc"
     disposals: dict[str, Disposal] = {}
     for index, item in enumerate(_array(report["disposals"], "disposals")):
         disposal = _disposal(item, f"disposals[{index}]")
@@ -553,8 +611,10 @@ def decode_oracle_report(
             raise ValidationError(
                 "matches: unavailable field group contains numeric data"
             )
-        if disposal.ticker in reorganized:
-            disposal = replace(disposal, matches=_swift_matches(disposal.matches))
+        if swift:
+            matches = _swift_matches(disposal.matches)
+            if matches is not disposal.matches:
+                disposal = replace(disposal, matches=matches)
         _insert_disposal(disposals, disposal)
     income: dict[str, Mapping[str, Decimal | int]] = {}
     for index, item in enumerate(_array(report["income"], "income")):
@@ -573,23 +633,13 @@ def decode_oracle_report(
         if "disposals" in capabilities.compared
         else {period: dict(totals) for period, totals in income.items()}
     )
-    holdings = _holdings(report["holdings"])
-    if reorganized:
-        holdings = MappingProxyType(
-            {
-                ticker: replace(holding, quantity=_public_share(holding.quantity))
-                if ticker in reorganized
-                else holding
-                for ticker, holding in holdings.items()
-            }
-        )
     return NormalizedReport(
         actual,
         MappingProxyType(
             {period: MappingProxyType(totals) for period, totals in years.items()}
         ),
         MappingProxyType(disposals),
-        holdings,
+        _holdings(report["holdings"], swift=swift),
         capabilities,
         input_sha256=input_sha256,
     )

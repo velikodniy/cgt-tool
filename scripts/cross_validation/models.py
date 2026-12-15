@@ -85,6 +85,10 @@ class CapabilityIssue:
     reason: str
     fatal: bool = True
 
+    @property
+    def message(self) -> str:
+        return f"transaction {self.index} {self.action}: {self.reason}"
+
 
 @dataclass(frozen=True)
 class ConversionResult:
@@ -94,6 +98,13 @@ class ConversionResult:
     @property
     def supported(self) -> bool:
         return not any(issue.fatal for issue in self.issues)
+
+
+@dataclass(frozen=True)
+class AdapterPreparation:
+    issues: tuple[CapabilityIssue, ...]
+    evidence: str | None = None
+    request: str | None = None
 
 
 @dataclass(frozen=True)
@@ -179,3 +190,12 @@ class Finding:
     delta: Decimal | None = None
     reason: str = ""
     expectation_id: str | None = None
+    group: str | None = None
+
+
+@dataclass(frozen=True)
+class ComparisonResult:
+    findings: tuple[Finding, ...]
+    # Each group records the substantive identities observed on both sides:
+    # disposal keys, tax periods, or holding tickers.
+    observations: Mapping[str, tuple[str, ...]]

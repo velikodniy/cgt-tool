@@ -6,7 +6,7 @@ import json
 import sys
 import unittest
 from contextlib import redirect_stdout
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from enum import Enum
@@ -18,12 +18,14 @@ from typing import TYPE_CHECKING, cast
 from unittest.mock import patch
 
 from adapters import python_adapter as adapter
+from cross_validation.adapters import prepare_oracle
 from cross_validation.models import (
     Accumulation,
     Dividend,
     Money,
     Reorganization,
     Trade,
+    Transaction,
     ValidationError,
 )
 from cross_validation.transactions import transaction_wire
@@ -106,7 +108,10 @@ class PythonAdapterTests(unittest.TestCase):
 
     def test_capabilities_never_substitute_trade_only_history(self) -> None:
         split = Reorganization(date(2024, 2, 1), "CHECK.X", 1, "SPLIT", Decimal(2))
-        self.assertIn("not representable", adapter.unsupported_reasons((split,))[0])
+        self.assertIn(
+            "not representable",
+            prepare_oracle("cgt-calc", (split,), Path("/rates.csv")).issues[0].reason,
+        )
         mixed = Trade(
             date(2024, 1, 1),
             "X",
@@ -116,7 +121,9 @@ class PythonAdapterTests(unittest.TestCase):
             Money(Decimal(10), "USD"),
             Money(Decimal(1), "GBP"),
         )
-        self.assertTrue(adapter.unsupported_reasons((mixed,)))
+        self.assertIsNone(
+            prepare_oracle("cgt-calc", (mixed,), Path("/rates.csv")).request
+        )
         zero = Trade(
             mixed.date,
             mixed.ticker,
@@ -126,7 +133,9 @@ class PythonAdapterTests(unittest.TestCase):
             mixed.price,
             Money(Decimal(0), "GBP"),
         )
-        self.assertFalse(adapter.unsupported_reasons((zero,)))
+        self.assertIsNotNone(
+            prepare_oracle("cgt-calc", (zero,), Path("/rates.csv")).request
+        )
         noop = Accumulation(
             date(2025, 1, 1),
             "X",
@@ -136,11 +145,62 @@ class PythonAdapterTests(unittest.TestCase):
             Money(Decimal(99), "USD"),
             Money(Decimal(5), "EUR"),
         )
-        self.assertFalse(adapter.unsupported_reasons((noop,)))
+        self.assertIsNotNone(
+            prepare_oracle("cgt-calc", (noop,), Path("/rates.csv")).request
+        )
         self.assertEqual(adapter.effective_transactions((noop,)), ())
         self.assertEqual(
             adapter.relevant_years(adapter.effective_transactions((noop,))), ()
         )
+
+    def test_pinned_eligibility_blocks_the_same_histories_at_both_boundaries(
+        self,
+    ) -> None:
+        dividend = Dividend(
+            date(2024, 6, 1),
+            "X",
+            0,
+            "DIVIDEND",
+            Money(Decimal(10), "GBP"),
+            Money(Decimal(0), "GBP"),
+        )
+        usd = replace(dividend, index=1, total_value=Money(Decimal(10), "USD"))
+        rates = Path("/rates.csv")
+        unsupported: tuple[tuple[tuple[Transaction, ...], str], ...] = (
+            ((trade("2009-12-31"), trade("2010-04-06", "SELL")), "2010-01-01"),
+            ((dividend, usd), "same ticker and date"),
+        )
+        for transactions, reason in unsupported:
+            with self.subTest(transactions=transactions):
+                prepared = prepare_oracle("cgt-calc", transactions, rates)
+                self.assertIsNone(prepared.request)
+                self.assertIn(reason, prepared.issues[0].reason)
+
+                # Invoke the adapter directly, bypassing harness preparation.
+                request = json.dumps(
+                    {
+                        "transactions": [transaction_wire(tx) for tx in transactions],
+                        "rates_file": str(rates),
+                    }
+                )
+                output = StringIO()
+                with (
+                    patch.object(metadata, "version", return_value="2.0.0"),
+                    patch.object(sys, "stdin", StringIO(request)),
+                    redirect_stdout(output),
+                ):
+                    adapter.main([])
+                error = json.loads(output.getvalue())["error"]
+                self.assertEqual(error["code"], "unsupported")
+                self.assertIn(reason, error["message"])
+
+        for history in (
+            (trade("2010-01-01"),),
+            (dividend, replace(usd, ticker="Y")),
+            (dividend, replace(usd, date=date(2024, 6, 2))),
+        ):
+            with self.subTest(history=history):
+                self.assertIsNotNone(prepare_oracle("cgt-calc", history, rates).request)
 
     def test_exact_broker_cash_and_acquisition_first(self) -> None:
         sell = trade("2024-06-01", "SELL", "0.50")

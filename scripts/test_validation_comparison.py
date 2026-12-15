@@ -22,6 +22,7 @@ from cross_validation.comparison import (
 )
 from cross_validation.models import (
     Capabilities,
+    ComparisonResult,
     Disposal,
     Finding,
     Holding,
@@ -80,8 +81,8 @@ def with_sales(value: NormalizedReport, *sales: Disposal) -> NormalizedReport:
     return replace(value, disposals={sale.key: sale for sale in sales})
 
 
-def differences(values: tuple[Finding, ...]) -> tuple[Finding, ...]:
-    return tuple(value for value in values if value.kind == "difference")
+def differences(result: ComparisonResult) -> tuple[Finding, ...]:
+    return tuple(item for item in result.findings if item.kind == "difference")
 
 
 class ComparisonTests(unittest.TestCase):
@@ -114,9 +115,14 @@ class ComparisonTests(unittest.TestCase):
         zero_sale = replace(SALE, proceeds=D(100), gain_or_loss=D(0))
         tool = with_sales(report(), zero_sale)
         oracle = replace(report(PYTHON), disposals={}, years={})
-        found = differences(compare_reports(tool, oracle))
-        self.assertTrue(any(item.field == "/years/2024~125" for item in found))
-        self.assertTrue(any(item.field.startswith("/disposals/") for item in found))
+        comparison = compare_reports(tool, oracle)
+        found = differences(comparison)
+        self.assertIn(
+            ("/years/2024~125", "years"), {(item.field, item.group) for item in found}
+        )
+        self.assertNotIn("matches", comparison.observations)
+        self.assertNotIn("years", comparison.observations)
+        self.assertTrue(any(item.group == "disposals" for item in found))
         self.assertTrue(all(item.oracle_value is None for item in found))
         self.assertTrue(all("Missing oracle" in item.reason for item in found))
 
@@ -134,7 +140,15 @@ class ComparisonTests(unittest.TestCase):
         }
         tool = replace(report(), years={"2021/22": income}, disposals={})
         oracle = replace(report(PYTHON), years={}, disposals={})
-        self.assertTrue(differences(compare_reports(tool, oracle)))
+        absent = compare_reports(tool, oracle)
+        self.assertEqual(
+            [(item.field, item.group) for item in differences(absent)],
+            [("/years/2021~122", "income")],
+        )
+        self.assertNotIn("income", absent.observations)
+        present = compare_reports(tool, replace(oracle, years=tool.years))
+        self.assertEqual(differences(present), ())
+        self.assertEqual(present.observations["income"], ("2021/22",))
         swift = replace(
             oracle,
             capabilities=Capabilities(
@@ -146,7 +160,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertTrue(
             any(
                 item.kind == "unsupported" and item.field.endswith("/income")
-                for item in compare_reports(tool, swift)
+                for item in compare_reports(tool, swift).findings
             )
         )
 
@@ -201,7 +215,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertTrue(
             any(
                 item.kind == "unsupported" and item.field.endswith("/leg_money")
-                for item in compare_reports(tool, report(PYTHON))
+                for item in compare_reports(tool, report(PYTHON)).findings
             )
         )
 
@@ -267,7 +281,7 @@ class ComparisonTests(unittest.TestCase):
         oracle = replace(
             report(PYTHON), holdings={"CHECK": Holding("CHECK", D(5), D("50.001"))}
         )
-        found = compare_reports(report(), oracle)
+        found = compare_reports(report(), oracle).findings
         precision = [item for item in found if item.kind == "precision_only"]
         self.assertEqual(len(precision), 1)
         self.assertEqual(precision[0].oracle_value, "50.001")

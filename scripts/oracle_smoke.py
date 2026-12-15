@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from cross_validation.adapters import ORACLE_VERSIONS, oracle_command
+from cross_validation.adapters import ORACLE_NAMES, oracle_command
 from cross_validation.cli import (
     CaseResult,
     RunContext,
@@ -49,7 +49,7 @@ def check_worked_case(name: str, case: CaseResult) -> None:
         if name == "capital_return"
         else ("cgt-tool", "cgt-calc")
         if name == "income"
-        else ("cgt-tool", *ORACLE_VERSIONS)
+        else ("cgt-tool", *ORACLE_NAMES)
     )
     for oracle in required:
         require(
@@ -156,7 +156,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     errors: list[str] = []
     try:
         command = resolve_cgt_tool()
-        oracles = {name: tuple(oracle_command(name)) for name in ORACLE_VERSIONS}
+        oracles = {name: tuple(oracle_command(name)) for name in ORACLE_NAMES}
         rates_file = REPO / "tests/reference/hmrc-monthly.csv"
         provenance = _provenance(command, oracles, rates_file)
         context = RunContext(
@@ -203,7 +203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "schema_version": 1,
             "cases": cases,
             "errors": errors,
-            "summary": summarize(cases, tuple(ORACLE_VERSIONS)),
+            "summary": summarize(cases, ORACLE_NAMES),
             "outcome": "FAIL" if failed else "PASS WITH COVERAGE GAPS",
         },
     )

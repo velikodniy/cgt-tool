@@ -8,14 +8,18 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
-from cross_validation import cli
+from cross_validation import adapters, cli
 from cross_validation.adapters import (
-    ORACLE_VERSIONS,
+    ORACLE_NAMES,
+    decode_oracle_report,
     decode_tool_report,
     oracle_command,
+    oracle_identity,
 )
+from cross_validation.comparison import compare_reports
 from cross_validation.transactions import decode_transactions
 
 REPO = Path(__file__).resolve().parents[1]
@@ -24,7 +28,7 @@ REPO = Path(__file__).resolve().parents[1]
 def oracle_data(name: str, gain: str = "-19.86") -> dict[str, object]:
     return {
         "schema_version": 1,
-        "oracle": {"name": name, "version": ORACLE_VERSIONS[name]},
+        "oracle": {"name": name, "version": oracle_identity(name).version},
         "disposals": [
             {
                 "date": "2018-08-28",
@@ -139,11 +143,11 @@ class RunnerPolicyTests(unittest.TestCase):
     def test_either_oracles_one_penny_difference_fails_despite_other_agreeing(
         self,
     ) -> None:
-        for differing in ORACLE_VERSIONS:
+        for differing in ORACLE_NAMES:
             with self.subTest(differing=differing):
                 data = {
                     name: oracle_data(name, "-19.85" if name == differing else "-19.86")
-                    for name in ORACLE_VERSIONS
+                    for name in ORACLE_NAMES
                 }
                 code, results, output, bundled = self.run_validation(data)
                 self.assertEqual(code, 1)
@@ -152,9 +156,35 @@ class RunnerPolicyTests(unittest.TestCase):
                 self.assertIn("0.01", output)
                 self.assertTrue(bundled)
 
+    def test_missing_disposal_does_not_count_as_completed_matching(self) -> None:
+        data = {name: oracle_data(name) for name in ORACLE_NAMES}
+        data["cgt-calc"]["disposals"] = []
+        code, results, output, _ = self.run_validation(data)
+        self.assertEqual(code, 1, output)
+        summary = cast(dict[str, dict[str, dict[str, int]]], results["summary"])
+        self.assertEqual(summary["cgt-calc"]["matches"]["completed"], 0)
+        self.assertEqual(summary["cgt-calc"]["disposals"]["unexpected"], 1)
+        self.assertEqual(summary["cgtcalc"]["matches"]["completed"], 1)
+        self.assertEqual(summary["cgtcalc"]["years"]["completed"], 1)
+
+    def test_swift_expected_identity_comes_from_resolved_pin(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            lock = repo / "scripts/adapters/swift/Package.resolved"
+            lock.parent.mkdir(parents=True)
+            revision = "a" * 40
+            lock.write_text(
+                json.dumps(
+                    {"pins": [{"identity": "cgtcalc", "state": {"revision": revision}}]}
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(adapters, "REPO", repo):
+                self.assertEqual(oracle_identity("cgtcalc").version, revision)
+
     def test_report_that_ignores_ticker_renaming_fails(self) -> None:
         code, results, output, bundled = self.run_validation(
-            {name: oracle_data(name) for name in ORACLE_VERSIONS}, rename_report=False
+            {name: oracle_data(name) for name in ORACLE_NAMES}, rename_report=False
         )
         self.assertEqual(code, 1)
         self.assertEqual(results["outcome"], "FAIL")
@@ -206,7 +236,7 @@ class RunnerPolicyTests(unittest.TestCase):
         self.assertNotIn("V0", {line.split()[2] for line in renamed})
 
     def test_malformed_calculator_output_is_not_an_empty_success(self) -> None:
-        data = {name: oracle_data(name) for name in ORACLE_VERSIONS}
+        data = {name: oracle_data(name) for name in ORACLE_NAMES}
         data["cgt-calc"]["disposals"] = [{}]
         code, results, output, bundled = self.run_validation(data)
         self.assertEqual(code, 1)
@@ -248,7 +278,7 @@ class RunnerPolicyTests(unittest.TestCase):
         }
         data = {
             name: {**oracle_data(name), "disposals": [], "holdings": [], "income": []}
-            for name in ORACLE_VERSIONS
+            for name in ORACLE_NAMES
         }
         with tempfile.TemporaryDirectory() as directory:
             output = io.StringIO()
@@ -377,10 +407,7 @@ class RunnerPolicyTests(unittest.TestCase):
             frozenset(("disposals", "matches", "holdings")),
             {"income": "Cash income is unavailable"},
         )
-        case.checks["cgtcalc"] = {
-            group: cli.Counts(completed=1)
-            for group in ("disposals", "matches", "holdings", "income")
-        }
+        case.observations["cgtcalc"] = {"disposals": ("2021/22|2021-07-14|R0",)}
         coverage, _errors = cli.check_generated_coverage(
             [case], ["cgtcalc"], [(2119, 0)]
         )
@@ -389,24 +416,22 @@ class RunnerPolicyTests(unittest.TestCase):
         self.assertIn("Cash income", str(income["reason"]))
 
     def test_random_trades_cannot_replace_a_missing_capital_motif(self) -> None:
-        from cross_validation.adapters import decode_oracle_report, decode_tool_report
-        from cross_validation.models import Capabilities, OracleIdentity
+        from cross_validation.models import Capabilities
 
         case = cli.CaseResult("generated", "generated/v1/2119/0/pool", "a" * 64)
         case.metadata = {"seed": 2119, "cycle": 0, "family": "pool"}
         case.capabilities["cgtcalc"] = Capabilities(
             frozenset(("disposals", "matches", "holdings", "income")), {}
         )
-        case.checks["cgtcalc"] = {
-            group: cli.Counts(completed=1)
-            for group in ("disposals", "matches", "holdings", "income")
-        }
         tool = json.loads((REPO / "tests/json/Simple.json").read_text(encoding="utf-8"))
         case.reports["cgt-tool"] = decode_tool_report(tool)
         case.reports["cgtcalc"] = decode_oracle_report(
             oracle_data("cgtcalc"),
-            OracleIdentity("cgtcalc", ORACLE_VERSIONS["cgtcalc"]),
+            oracle_identity("cgtcalc"),
         )
+        case.observations["cgtcalc"] = compare_reports(
+            case.reports["cgt-tool"], case.reports["cgtcalc"]
+        ).observations
         coverage, errors = cli.check_generated_coverage(
             [case], ["cgtcalc"], [(2119, 0)]
         )
@@ -481,7 +506,8 @@ class RunnerPolicyTests(unittest.TestCase):
             )
             manifest = json.loads((bundle / "case.json").read_text(encoding="utf-8"))
             self.assertEqual(
-                manifest["oracle_versions"], {"cgt-calc": ORACLE_VERSIONS["cgt-calc"]}
+                manifest["oracle_versions"],
+                {"cgt-calc": oracle_identity("cgt-calc").version},
             )
 
     def test_same_input_records_replay_their_own_swift_override(self) -> None:
