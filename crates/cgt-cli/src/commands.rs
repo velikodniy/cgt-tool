@@ -39,7 +39,12 @@ pub enum Commands {
         #[arg(long, short, value_enum, default_value_t = OutputFormat::Plain)]
         format: OutputFormat,
 
-        /// Output file path (required for PDF format)
+        /// Output file path. An explicit path can overwrite an existing file.
+        ///
+        /// If omitted, plain and JSON reports print to standard output. For PDF,
+        /// one input uses its path with a .pdf extension; multiple inputs use
+        /// report.pdf in the working directory. A default PDF path never
+        /// overwrites an existing file.
         #[arg(long, short)]
         output: Option<PathBuf>,
 

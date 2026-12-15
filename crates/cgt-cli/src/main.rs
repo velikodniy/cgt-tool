@@ -7,6 +7,7 @@ mod commands;
 use commands::{BrokerCommands, Commands, OutputFormat};
 use schemars::generate::SchemaSettings;
 use std::fs;
+use std::io::{ErrorKind, Write};
 
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
@@ -122,28 +123,28 @@ fn main() -> Result<()> {
                 OutputFormat::Pdf => {
                     let display = cgt::report_display::prepare(&report)?;
                     let pdf_bytes = cgt_pdf::render(&display)?;
-                    let (output_path, is_default) = match output {
-                        Some(p) => (p.clone(), false),
-                        None => {
-                            // Use first file's name for single input, "report.pdf" for multiple
-                            let default_path = if files.len() == 1 {
-                                files[0].with_extension("pdf")
-                            } else {
-                                std::path::PathBuf::from("report.pdf")
-                            };
-                            (default_path, true)
-                        }
+                    let default_path;
+                    let output_path = if let Some(path) = output {
+                        fs::write(path, pdf_bytes)?;
+                        path
+                    } else {
+                        default_path = match files.as_slice() {
+                            [file] => file.with_extension("pdf"),
+                            _ => "report.pdf".into(),
+                        };
+                        let mut file = match fs::File::create_new(&default_path) {
+                            Ok(file) => file,
+                            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                                bail!(
+                                    "Output file '{}' already exists. Use --output to specify a different path.",
+                                    default_path.display()
+                                );
+                            }
+                            Err(error) => return Err(error.into()),
+                        };
+                        file.write_all(&pdf_bytes)?;
+                        &default_path
                     };
-
-                    // Refuse to overwrite existing files when using default output path
-                    if is_default && output_path.exists() {
-                        bail!(
-                            "Output file '{}' already exists. Use --output to specify a different path.",
-                            output_path.display()
-                        );
-                    }
-
-                    fs::write(&output_path, pdf_bytes)?;
                     println!("PDF written to {}", output_path.display());
                 }
             }

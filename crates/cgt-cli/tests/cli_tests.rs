@@ -342,8 +342,44 @@ fn test_pdf_overwrite_protection() -> Result<()> {
     // Verify existing file was not modified
     let content = fs::read_to_string(&existing_pdf)?;
     assert_eq!(content, "existing content", "File should not be modified");
+
+    test.command()
+        .args(["report", "--year", "2018", "--format", "pdf", "--output"])
+        .arg(&existing_pdf)
+        .arg(&input_file)
+        .assert()
+        .success();
+    assert!(fs::read(&existing_pdf)?.starts_with(b"%PDF-"));
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn test_pdf_default_path_refuses_dangling_symlink() -> Result<()> {
+    let test = CliTest::new()?;
+    let input = test.work_path("input.cgt");
+    let default_path = test.work_path("input.pdf");
+    let missing_target = test.work_path("missing.pdf");
+    fs::write(
+        &input,
+        "2018-08-01 BUY AAPL 10 @ 100.00\n2018-08-02 SELL AAPL 10 @ 110.00\n",
+    )?;
+    std::os::unix::fs::symlink(&missing_target, &default_path)?;
+
+    test.command()
+        .args(["report", "--year", "2018", "--format", "pdf"])
+        .arg(&input)
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(format!(
+            "Output file '{}' already exists. Use --output to specify a different path.",
+            default_path.display()
+        )));
+    assert_eq!(fs::read_link(&default_path)?, missing_target);
+    assert!(!missing_target.try_exists()?);
+    Ok(())
+}
+
 #[test]
 fn web_example_generates_a_report() -> Result<(), Box<dyn std::error::Error>> {
     let source = include_str!("../../../web/app.js");
