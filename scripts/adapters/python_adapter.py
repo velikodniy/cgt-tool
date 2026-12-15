@@ -1,7 +1,7 @@
 """Structured, offline IO boundary for cgt-calc 2.0.0.
 
 The upstream calculator owns all matching and tax calculations. This module only
-translates transactions and exposes its unrounded calculation logs.
+translates transactions and exposes its grouped sales and match logs.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from cross_validation.rates import load_rates, rates_for_dates
 from cross_validation.transactions import decode_transactions
 
 if TYPE_CHECKING:
-    from cgt_calc.model import BrokerTransaction, CapitalGainsReport
+    from cgt_calc.model import BrokerTransaction, CapitalGainsReport, HmrcTransactionLog
 
 VERSION = "2.0.0"
 NAME = "cgt-calc"
@@ -195,7 +195,9 @@ def decimal_wire(value: Decimal) -> str:
     return str(value)
 
 
-def report_disposals(report: CapitalGainsReport) -> list[JsonValue]:
+def report_disposals(
+    report: CapitalGainsReport, grouped_sales: HmrcTransactionLog
+) -> list[JsonValue]:
     from cgt_calc.model import RuleType
 
     rules = {
@@ -229,29 +231,22 @@ def report_disposals(report: CapitalGainsReport) -> list[JsonValue]:
                         entry.bed_and_breakfast_date_index.isoformat()
                     )
                 matches.append(match)
+            ticker = key.removeprefix("sell$")
+            # Repricing the match legs can move exact sale amounts past a half-penny.
+            sale = grouped_sales[day][ticker]
+            cost = sum((entry.allowable_cost - entry.fees for entry in entries), ZERO)
             disposals.append(
                 {
                     "date": day.isoformat(),
-                    "ticker": key.removeprefix("sell$"),
+                    "ticker": ticker,
                     "period": period(report.tax_year),
                     "quantity": decimal_wire(
                         sum((entry.quantity for entry in entries), ZERO)
                     ),
-                    "gross_proceeds": decimal_wire(
-                        sum((entry.amount + entry.fees for entry in entries), ZERO)
-                    ),
-                    "proceeds": decimal_wire(
-                        sum((entry.amount for entry in entries), ZERO)
-                    ),
-                    "allowable_cost": decimal_wire(
-                        sum(
-                            (entry.allowable_cost - entry.fees for entry in entries),
-                            ZERO,
-                        )
-                    ),
-                    "gain_or_loss": decimal_wire(
-                        sum((entry.gain for entry in entries), ZERO)
-                    ),
+                    "gross_proceeds": decimal_wire(sale.amount + sale.fees),
+                    "proceeds": decimal_wire(sale.amount),
+                    "allowable_cost": decimal_wire(cost),
+                    "gain_or_loss": decimal_wire(sale.amount - cost),
                     "matches": matches,
                 }
             )
@@ -312,7 +307,7 @@ def calculate(
         )
         calculator.convert_to_hmrc_transactions(records)
         report = calculator.calculate_capital_gain()
-        disposals.extend(report_disposals(report))
+        disposals.extend(report_disposals(report, calculator.disposal_list))
         # A zero income row is meaningful for an existing disposal year, but a
         # buy-only year is not an expected report period.
         if any(

@@ -31,7 +31,11 @@ from cross_validation.models import (
 from cross_validation.transactions import transaction_wire
 
 if TYPE_CHECKING:
-    from cgt_calc.model import CapitalGainsReport
+    from cgt_calc.model import (
+        CapitalGainsReport,
+        HmrcTransactionData,
+        HmrcTransactionLog,
+    )
 
 
 class FakeAction(Enum):
@@ -87,6 +91,13 @@ def trade(day: str, action: str = "BUY", fees: str = "1") -> Trade:
 
 def report(**fields: object) -> CapitalGainsReport:
     return cast("CapitalGainsReport", SimpleNamespace(**fields))
+
+
+def grouped_sale(amount: str, fees: str) -> HmrcTransactionData:
+    return cast(
+        "HmrcTransactionData",
+        SimpleNamespace(amount=Decimal(amount), fees=Decimal(fees)),
+    )
 
 
 class PythonAdapterTests(unittest.TestCase):
@@ -237,15 +248,14 @@ class PythonAdapterTests(unittest.TestCase):
         entry = SimpleNamespace(
             rule_type=FakeRule.SECTION_104,
             quantity=Decimal(4),
-            amount=Decimal("79.50"),
             fees=Decimal("0.50"),
             allowable_cost=Decimal("40.90"),
-            gain=Decimal("39.10"),
             bed_and_breakfast_date_index=None,
         )
         value = report(tax_year=2024, calculation_log={day: {"sell$CHECK.X": [entry]}})
+        sales = {day: {"CHECK.X": grouped_sale("79.50", "0.50")}}
         with patch.dict(sys.modules, {"cgt_calc.model": fake_model()}):
-            rows = adapter.report_disposals(value)
+            rows = adapter.report_disposals(value, sales)
         self.assertEqual(
             rows,
             [
@@ -264,18 +274,48 @@ class PythonAdapterTests(unittest.TestCase):
         )
         entry.rule_type = FakeRule.SAME_DAY
         with patch.dict(sys.modules, {"cgt_calc.model": fake_model()}):
-            same_day = adapter.report_disposals(value)
+            same_day = adapter.report_disposals(value, sales)
         self.assertIn('"acquisition_date": "2024-06-01"', json.dumps(same_day))
         entry.rule_type = FakeRule.BED_AND_BREAKFAST
         with (
             patch.dict(sys.modules, {"cgt_calc.model": fake_model()}),
             self.assertRaises(ValidationError),
         ):
-            adapter.report_disposals(value)
+            adapter.report_disposals(value, sales)
         entry.bed_and_breakfast_date_index = date(2024, 7, 1)
         with patch.dict(sys.modules, {"cgt_calc.model": fake_model()}):
-            bnb = adapter.report_disposals(value)
+            bnb = adapter.report_disposals(value, sales)
         self.assertIn('"acquisition_date": "2024-07-01"', json.dumps(bnb))
+
+    def test_grouped_sale_preserves_half_penny_loss(self) -> None:
+        day = date(2024, 7, 11)
+        entry = SimpleNamespace(
+            rule_type=FakeRule.SECTION_104,
+            quantity=Decimal("19.25"),
+            amount=Decimal("36.58900000000000000000000001"),
+            fees=Decimal("1.911"),
+            allowable_cost=Decimal("38.505"),
+            gain=Decimal("-0.00499999999999999999999999"),
+        )
+        value = report(tax_year=2024, calculation_log={day: {"sell$CHECK.X": [entry]}})
+        sales = {day: {"CHECK.X": grouped_sale("36.589", "1.911")}}
+        with patch.dict(sys.modules, {"cgt_calc.model": fake_model()}):
+            self.assertEqual(
+                adapter.report_disposals(value, sales),
+                [
+                    {
+                        "date": "2024-07-11",
+                        "ticker": "CHECK.X",
+                        "period": "2024/25",
+                        "quantity": "19.25",
+                        "gross_proceeds": "38.500",
+                        "proceeds": "36.589",
+                        "allowable_cost": "36.594",
+                        "gain_or_loss": "-0.005",
+                        "matches": [{"rule": "Section104", "quantity": "19.25"}],
+                    }
+                ],
+            )
 
     def test_income_positive_tax_not_treaty_credit(self) -> None:
         value = report(
@@ -339,6 +379,7 @@ class PythonAdapterTests(unittest.TestCase):
             def __init__(self, **kwargs: object) -> None:
                 self.year = cast(int, kwargs["tax_year"])
                 self.options = kwargs
+                self.disposal_list: HmrcTransactionLog = {}
                 calculators.append(self)
 
             def convert_to_hmrc_transactions(self, records: object) -> None:

@@ -29,6 +29,13 @@ class BrokerTransaction:
     broker: str
     isin: str | None = None
 
+@dataclass
+class HmrcTransactionData:
+    amount: Decimal
+    fees: Decimal
+
+HmrcTransactionLog = dict[date, dict[str, HmrcTransactionData]]
+
 class Dividend:
     amount: Decimal
     tax_at_source: Decimal
@@ -36,10 +43,8 @@ class Dividend:
 class CalculationEntry:
     rule_type: RuleType
     quantity: Decimal
-    amount: Decimal
     fees: Decimal
     allowable_cost: Decimal
-    gain: Decimal
     bed_and_breakfast_date_index: date | None
     dividend: Dividend | None
 
