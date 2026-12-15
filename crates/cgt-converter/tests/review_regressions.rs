@@ -344,3 +344,158 @@ fn conversion_is_deterministic() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!first.cgt_content.contains("# Converted:"));
     Ok(())
 }
+
+#[test]
+fn schwab_sell_to_cover_exports_retain_the_net_shares() -> Result<(), Box<dyn std::error::Error>> {
+    let output = SchwabConverter.convert(&SchwabInput {
+        transactions_json: include_str!("../../../tests/schwab/synthetic-transactions.json").into(),
+        awards_json: Some(include_str!("../../../tests/schwab/synthetic-awards.json").into()),
+    })?;
+    let transactions = cgt::dsl::parse(&output.cgt_content)?;
+    let november_trades: Vec<_> = transactions
+        .iter()
+        .filter(|row| row.date.to_string().starts_with("2024-11"))
+        .map(cgt::dsl::serialize_transaction)
+        .collect();
+    assert_eq!(
+        november_trades,
+        [
+            "2024-11-15 BUY ACME 1300 @ 52.00 USD",
+            "2024-11-18 SELL ACME 611 @ 51.90 USD FEES 0.26 USD"
+        ]
+    );
+    let report = cgt::calculate(
+        &transactions,
+        None,
+        Some(&cgt::FxRates::bundled()),
+        &cgt::Config::embedded()?,
+    )?;
+    let [holding] = report.holdings.as_slice() else {
+        return Err("expected one remaining holding".into());
+    };
+    assert_eq!(holding.ticker, "ACME");
+    assert_eq!(holding.quantity, 4187.into());
+    Ok(())
+}
+
+fn cover_award(gross: &str) -> serde_json::Value {
+    json!({
+        "Date":"11/15/2024", "Action":"Lapse", "Symbol":"FOO", "Quantity":gross,
+        "TransactionDetails":[{"Details":{
+            "FairMarketValuePrice":"52.00", "NetSharesDeposited":"689",
+            "SharesSoldWithheldForTaxes":"611", "SalePrice":"51.90"
+        }}]
+    })
+}
+
+fn cover_deposit() -> serde_json::Value {
+    json!({"Date":"11/18/2024", "Action":"Stock Plan Activity", "Symbol":"FOO", "Quantity":"689"})
+}
+
+fn cover_sale(action: &str, quantity: &str, price: &str) -> serde_json::Value {
+    json!({
+        "Date":"11/18/2024", "Action":action, "Symbol":"FOO", "Quantity":quantity,
+        "Price":price, "Fees & Comm":"0.26"
+    })
+}
+
+fn convert_cover(
+    awards: Vec<serde_json::Value>,
+    rows: Vec<serde_json::Value>,
+) -> Result<cgt_converter::ConvertOutput, cgt_converter::ConvertError> {
+    SchwabConverter.convert(&SchwabInput {
+        awards_json: Some(json!({"Transactions":awards}).to_string()),
+        transactions_json: json!({"BrokerageTransactions":rows}).to_string(),
+    })
+}
+
+#[test]
+fn schwab_sell_to_cover_leaves_unaccompanied_net_deposits_unchanged()
+-> Result<(), Box<dyn std::error::Error>> {
+    for rows in [
+        vec![cover_deposit()],
+        vec![
+            cover_deposit(),
+            cover_sale("Sell", "611", "51.90"),
+            cover_sale("Cancel Sell", "611", "51.90"),
+        ],
+    ] {
+        let output = convert_cover(vec![cover_award("1300")], rows)?;
+        let transactions = cgt::dsl::parse(&output.cgt_content)?;
+        let [transaction] = transactions.as_slice() else {
+            return Err("expected only the standalone deposit".into());
+        };
+        assert!(
+            matches!(transaction.operation, cgt::Operation::Buy { amount, .. } if amount == 689.into())
+        );
+        let report = cgt::calculate(
+            &transactions,
+            None,
+            Some(&cgt::FxRates::bundled()),
+            &cgt::Config::embedded()?,
+        )?;
+        assert_eq!(report.holdings[0].quantity, 689.into());
+    }
+    Ok(())
+}
+
+#[test]
+fn schwab_sell_to_cover_consumes_each_live_sale_once() -> Result<(), Box<dyn std::error::Error>> {
+    let output = convert_cover(
+        vec![cover_award("1300"), cover_award("1300")],
+        vec![
+            cover_deposit(),
+            cover_deposit(),
+            cover_sale("Sell", "611", "51.90"),
+            cover_sale("Sell", "611", "51.90"),
+            cover_sale("Cancel Sell", "611", "51.90"),
+        ],
+    )?;
+    let rows = cgt::dsl::parse(&output.cgt_content)?;
+    let mut acquisitions: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row.operation {
+            cgt::Operation::Buy { amount, .. } => Some(amount),
+            _ => None,
+        })
+        .collect();
+    acquisitions.sort();
+    assert_eq!(acquisitions, [689.into(), 1300.into()]);
+    Ok(())
+}
+
+#[test]
+fn schwab_sell_to_cover_rejects_conflicting_evidence() {
+    for (gross, quantity, price, message) in [
+        (
+            "1301",
+            "611",
+            "51.90",
+            "Conflicting award share or sale data",
+        ),
+        ("1300", "612", "51.90", "Conflicting sell-to-cover evidence"),
+        ("1300", "611", "51.95", "Conflicting sell-to-cover evidence"),
+    ] {
+        let result = convert_cover(
+            vec![cover_award(gross)],
+            vec![cover_deposit(), cover_sale("Sell", quantity, price)],
+        );
+        assert!(matches!(
+            result,
+            Err(cgt_converter::ConvertError::InvalidTransaction(error)) if error.contains(message)
+        ));
+    }
+    let result = convert_cover(
+        vec![cover_award("1300")],
+        vec![
+            cover_deposit(),
+            cover_deposit(),
+            cover_sale("Sell", "611", "51.90"),
+        ],
+    );
+    assert!(matches!(
+        result,
+        Err(cgt_converter::ConvertError::InvalidTransaction(error))
+            if error.contains("More deposits than matching awards")
+    ));
+}

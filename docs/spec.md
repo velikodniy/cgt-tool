@@ -341,6 +341,11 @@ It searches vest dates within the preceding seven days only when no deposit is l
 Conflicting matching dates or values return an ambiguity error, including conflicting values on one date.
 The resulting acquisition date controls Same Day matching and eligibility within 30 days after a sale.
 
+When the awards export reports gross, net, and withheld shares, the totals must agree.
+For a brokerage deposit of net shares, the converter uses the gross acquisition only if an uncancelled sale matches the deposit date and symbol and the award's withheld quantity and sale price.
+Each matching award and sale can support only one deposit.
+The converter keeps a standalone net deposit unchanged and rejects conflicting sell-to-cover evidence.
+
 ### Corrections and cancellations
 
 Dividend and withholding records require valid string amounts.

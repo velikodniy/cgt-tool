@@ -8,7 +8,7 @@ use cgt::money::{Currency, CurrencyAmount};
 use cgt::{Operation, Transaction};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub use awards::{AwardLookup, AwardsData};
 
@@ -192,6 +192,112 @@ fn apply_cancellations(
     Ok(())
 }
 
+struct SaleEvidence {
+    quantity: Decimal,
+    price: Decimal,
+    claimed_by_gross_deposit: Option<bool>,
+}
+
+fn resolve_stock_plan(
+    deposits: Vec<SchwabStockPlanActivity>,
+    transactions: &[AnnotatedTransaction],
+    awards: Option<&AwardsData>,
+) -> Result<Vec<AnnotatedTransaction>, ConvertError> {
+    if deposits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sales: BTreeMap<_, BTreeMap<_, Vec<SaleEvidence>>> = BTreeMap::new();
+    for record in transactions {
+        let transaction = &record.transaction;
+        if let Operation::Sell { amount, price, .. } = &transaction.operation {
+            sales
+                .entry(transaction.date)
+                .or_default()
+                .entry(transaction.ticker.as_str())
+                .or_default()
+                .push(SaleEvidence {
+                    quantity: *amount,
+                    price: price.amount,
+                    claimed_by_gross_deposit: None,
+                });
+        }
+    }
+    let mut used_awards = HashSet::new();
+    let mut acquired = Vec::with_capacity(deposits.len());
+    let mut unmatched = Vec::new();
+    for SchwabStockPlanActivity { common, quantity } in deposits {
+        let awards = awards.ok_or_else(|| ConvertError::MissingFairMarketValue {
+            date: common.date.to_string(),
+            symbol: common.symbol.clone(),
+        })?;
+        let award =
+            awards.resolve_acquisition(common.date, &common.symbol, quantity, &mut used_awards)?;
+        let mut amount = quantity;
+        if let Some(settlement) = award
+            .settlement
+            .filter(|data| data.withheld > Decimal::ZERO)
+            && let Some(day) = sales
+                .get_mut(&common.date)
+                .and_then(|symbols| symbols.get_mut(common.symbol.as_str()))
+        {
+            let matches = |sale: &SaleEvidence| {
+                settlement.withheld == sale.quantity && settlement.sale_price == Some(sale.price)
+            };
+            let reported_gross = quantity == settlement.gross;
+            if let Some(sale) = day
+                .iter_mut()
+                .find(|sale| sale.claimed_by_gross_deposit.is_none() && matches(sale))
+            {
+                sale.claimed_by_gross_deposit = Some(reported_gross);
+                amount = settlement.gross;
+            } else {
+                if day.iter().any(|sale| {
+                    matches(sale) && sale.claimed_by_gross_deposit == Some(!reported_gross)
+                }) {
+                    return Err(ConvertError::InvalidTransaction(format!(
+                        "Ambiguous sell-to-cover allocation for {} on {}",
+                        common.symbol, common.date
+                    )));
+                }
+                if !reported_gross {
+                    // Check partial matches after other awards have claimed their exact sales.
+                    unmatched.push((common.date, acquired.len(), settlement));
+                }
+            }
+        }
+        let mut transaction = AnnotatedTransaction::new(
+            award.lookup.vest_date,
+            common.symbol,
+            Operation::Buy {
+                amount,
+                price: usd(award.lookup.fmv),
+                fees: optional_usd(Decimal::ZERO),
+            },
+        );
+        transaction.comment = Some("RSU Vesting - FMV from awards file".to_string());
+        acquired.push(transaction);
+    }
+    for (date, index, settlement) in unmatched {
+        let symbol = &acquired[index].transaction.ticker;
+        if sales
+            .get(&date)
+            .and_then(|symbols| symbols.get(symbol.as_str()))
+            .is_some_and(|day| {
+                day.iter().any(|sale| {
+                    sale.claimed_by_gross_deposit.is_none()
+                        && (sale.quantity == settlement.withheld
+                            || Some(sale.price) == settlement.sale_price)
+                })
+            })
+        {
+            return Err(ConvertError::InvalidTransaction(format!(
+                "Conflicting sell-to-cover evidence for {symbol} on {date}"
+            )));
+        }
+    }
+    Ok(acquired)
+}
+
 fn process_transactions(
     transactions: Vec<SchwabTransactionsItem>,
     awards: Option<&AwardsData>,
@@ -205,6 +311,7 @@ fn process_transactions(
     let mut dividend_taxes: BTreeMap<(NaiveDate, String), Decimal> = BTreeMap::new();
     let mut cancellations = Vec::new();
     let mut dividend_corrections = Vec::new();
+    let mut deposits = Vec::new();
 
     for record in &transactions {
         if let SchwabTransactionsItem::Known(
@@ -256,27 +363,8 @@ fn process_transactions(
                     ));
                 }
                 SchwabTransaction::CancelSell(trade) => cancellations.push(trade),
-                SchwabTransaction::StockPlanActivity(SchwabStockPlanActivity {
-                    common,
-                    quantity,
-                }) => {
-                    let awards = awards.ok_or_else(|| ConvertError::MissingFairMarketValue {
-                        date: common.date.to_string(),
-                        symbol: common.symbol.clone(),
-                    })?;
-                    let award =
-                        awards.get_fmv_for_deposit(&common.date, &common.symbol, quantity)?;
-                    let mut transaction = AnnotatedTransaction::new(
-                        award.vest_date,
-                        common.symbol,
-                        Operation::Buy {
-                            amount: quantity,
-                            price: usd(award.fmv),
-                            fees: optional_usd(Decimal::ZERO),
-                        },
-                    );
-                    transaction.comment = Some("RSU Vesting - FMV from awards file".to_string());
-                    converted.transactions.push(transaction);
+                SchwabTransaction::StockPlanActivity(deposit) => {
+                    deposits.push(deposit);
                 }
                 SchwabTransaction::CashDividend(dividend)
                 | SchwabTransaction::QualifiedDividend(dividend)
@@ -331,6 +419,8 @@ fn process_transactions(
         cancellations,
         &mut converted.warnings,
     )?;
+    let acquisitions = resolve_stock_plan(deposits, &converted.transactions, awards)?;
+    converted.transactions.extend(acquisitions);
     for (date, symbol, mut remaining) in dividend_corrections {
         for record in &mut converted.transactions {
             if let Operation::Dividend { total_value, .. } = &mut record.transaction.operation

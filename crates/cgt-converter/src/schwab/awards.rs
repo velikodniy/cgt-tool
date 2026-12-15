@@ -2,7 +2,7 @@ use crate::error::ConvertError;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Equity awards retain every candidate until the deposit is resolved.
 #[derive(Debug, Clone)]
@@ -19,8 +19,23 @@ pub struct AwardLookup {
 
 #[derive(Debug, Clone)]
 struct Award {
-    values: Vec<AwardLookup>,
+    id: usize,
+    values: Vec<AwardValue>,
     deposit: Option<Deposit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AwardValue {
+    pub(super) lookup: AwardLookup,
+    pub(super) settlement: Option<Settlement>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Settlement {
+    pub(super) gross: Decimal,
+    pub(super) net: Decimal,
+    pub(super) withheld: Decimal,
+    pub(super) sale_price: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -37,40 +52,47 @@ impl AwardsData {
             .unwrap_or_default()
     }
 
-    pub(crate) fn get_fmv_for_deposit(
+    pub(super) fn resolve_acquisition(
         &self,
-        date: &NaiveDate,
+        date: NaiveDate,
         symbol: &str,
         quantity: Decimal,
-    ) -> Result<AwardLookup, ConvertError> {
+        used_awards: &mut HashSet<usize>,
+    ) -> Result<&AwardValue, ConvertError> {
         let awards = self.candidates(symbol);
         let has_deposit = awards
             .iter()
-            .any(|award| award.deposit.is_some_and(|deposit| deposit.date == *date));
-        let candidates = awards.iter().filter_map(|award| {
-            if has_deposit {
-                award
-                    .deposit
-                    .filter(|deposit| {
-                        deposit.date == *date
-                            && deposit.quantity.is_none_or(|amount| amount == quantity)
-                    })
-                    .map(|_| award.values.as_slice())
-            } else {
-                Some(award.values.as_slice())
-            }
-        });
+            .any(|award| award.deposit.is_some_and(|deposit| deposit.date == date));
         let missing = || ConvertError::MissingFairMarketValue {
             date: date.to_string(),
             symbol: symbol.to_string(),
         };
         let mut resolved = None;
-        for values in candidates {
-            if values.is_empty() && has_deposit {
-                return Err(missing());
+        let mut unused_id = None;
+        for award in awards {
+            if has_deposit {
+                let Some(deposit) = award.deposit.filter(|deposit| deposit.date == date) else {
+                    continue;
+                };
+                if deposit.quantity.is_none_or(|amount| amount == quantity)
+                    && award.values.is_empty()
+                {
+                    return Err(missing());
+                }
             }
-            for value in values {
-                if !has_deposit && !within_lookback(*date, value.vest_date) {
+            for value in &award.values {
+                let settlement_matches = value.settlement.is_some_and(|settlement| {
+                    settlement.net == quantity || settlement.gross == quantity
+                });
+                let matches = if has_deposit {
+                    award.deposit.is_some_and(|deposit| {
+                        deposit.quantity.is_none_or(|amount| amount == quantity)
+                    }) || settlement_matches
+                } else {
+                    within_lookback(date, value.lookup.vest_date)
+                        && (value.settlement.is_none() || settlement_matches)
+                };
+                if !matches {
                     continue;
                 }
                 if resolved.is_some_and(|previous| previous != value) {
@@ -79,9 +101,21 @@ impl AwardsData {
                     )));
                 }
                 resolved = Some(value);
+                if !used_awards.contains(&award.id) {
+                    unused_id = Some(award.id);
+                }
             }
         }
-        resolved.cloned().ok_or_else(missing)
+        let value = resolved.ok_or_else(missing)?;
+        if value.settlement.is_some() {
+            let id = unused_id.ok_or_else(|| {
+                ConvertError::InvalidTransaction(format!(
+                    "More deposits than matching awards for {symbol} on {date}"
+                ))
+            })?;
+            used_awards.insert(id);
+        }
+        Ok(value)
     }
 
     /// Get the closest vest within seven days of the supplied date.
@@ -91,7 +125,7 @@ impl AwardsData {
         self.candidates(symbol)
             .iter()
             .rev()
-            .flat_map(|award| award.values.iter().rev())
+            .flat_map(|award| award.values.iter().rev().map(|value| &value.lookup))
             .filter(|value| within_lookback(*date, value.vest_date))
             .min_by_key(|value| date.signed_duration_since(value.vest_date).num_days())
             .cloned()
@@ -142,6 +176,12 @@ struct AwardDetails {
     vest_date: Option<String>,
     #[serde(rename = "VestFairMarketValue")]
     vest_fair_market_value: Option<String>,
+    #[serde(rename = "NetSharesDeposited")]
+    net_shares: Option<String>,
+    #[serde(rename = "SharesSoldWithheldForTaxes")]
+    withheld_shares: Option<String>,
+    #[serde(rename = "SalePrice")]
+    sale_price: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,13 +229,50 @@ fn extract_award_fmv(
     Ok(super::parse_dollar_amount(price)?.map(|fmv| (AwardLookup { fmv, vest_date }, preferred)))
 }
 
+fn extract_settlement(
+    details: &AwardDetails,
+    gross: Option<Decimal>,
+    symbol: &str,
+    date: NaiveDate,
+) -> Result<Option<Settlement>, ConvertError> {
+    let parse = |raw: Option<&str>| {
+        raw.map(super::parse_dollar_amount)
+            .transpose()
+            .map(Option::flatten)
+    };
+    let (Some(gross), Some(net), Some(withheld)) = (
+        gross,
+        parse(details.net_shares.as_deref())?,
+        parse(details.withheld_shares.as_deref())?,
+    ) else {
+        return Ok(None);
+    };
+    let sale_price = parse(details.sale_price.as_deref())?;
+    if gross <= Decimal::ZERO
+        || net < Decimal::ZERO
+        || withheld < Decimal::ZERO
+        || net.checked_add(withheld) != Some(gross)
+        || sale_price.is_some_and(|price| price < Decimal::ZERO)
+    {
+        return Err(ConvertError::InvalidTransaction(format!(
+            "Conflicting award share or sale data for {symbol} on {date}"
+        )));
+    }
+    Ok(Some(Settlement {
+        gross,
+        net,
+        withheld,
+        sale_price,
+    }))
+}
+
 /// Parse Schwab equity awards JSON
 pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError> {
     let awards_json: AwardsJson = serde_json::from_str(json_content)?;
 
     let mut by_symbol: HashMap<String, Vec<Award>> = HashMap::new();
 
-    for award in awards_json.transactions {
+    for (id, award) in awards_json.transactions.into_iter().enumerate() {
         let parent_date = parse_award_date(&award.date)?;
         let action = award.action.as_deref().map(str::trim);
         let action_kind = classify_award_action(action);
@@ -235,7 +312,9 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
             .iter()
             .filter_map(|detail| detail.details.as_ref())
         {
-            if let Some((value, preferred)) = extract_award_fmv(details, parent_date)? {
+            if let Some((lookup, preferred)) = extract_award_fmv(details, parent_date)? {
+                let settlement = extract_settlement(details, quantity, &award.symbol, parent_date)?;
+                let value = AwardValue { lookup, settlement };
                 if preferred {
                     vest_values.push(value);
                 } else {
@@ -249,10 +328,11 @@ pub fn parse_awards_json(json_content: &str) -> Result<AwardsData, ConvertError>
             vest_values
         };
         if deposit.is_some() || !values.is_empty() {
-            by_symbol
-                .entry(symbol_upper)
-                .or_default()
-                .push(Award { values, deposit });
+            by_symbol.entry(symbol_upper).or_default().push(Award {
+                id,
+                values,
+                deposit,
+            });
         }
     }
 
