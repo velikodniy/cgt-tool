@@ -84,11 +84,7 @@ impl Pool {
 
 /// Run the chronological replay, pricing every disposal in the plan.
 pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedReport, CgtError> {
-    // Disposals indexed by their sell event for O(1) lookup during the walk.
-    let mut plan_by_sell: HashMap<EventId, &DisposalPlan> = HashMap::new();
-    for disposal in &plan.disposals {
-        plan_by_sell.insert(disposal.sell, disposal);
-    }
+    let mut plans = plan.disposals.iter();
 
     let mut pools: HashMap<String, Pool> = HashMap::new();
     let mut buy_costs: HashMap<EventId, Pool> = stream
@@ -117,7 +113,7 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
     // First-seen ticker order is irrelevant: holdings are sorted by ticker on
     // output, and every ticker that ever pooled is reported (including drained
     // pools at quantity zero).
-    let mut disposals: Vec<PricedDisposal> = Vec::new();
+    let mut disposals = Vec::with_capacity(plans.len());
 
     for day in stream.events().chunk_by(|a, b| a.date == b.date) {
         // The canonical order already groups value events first, then buys,
@@ -171,11 +167,14 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
                 }
                 EventKind::Buy(_) => {}
                 EventKind::Sell(trade) => {
-                    if let Some(plan) = plan_by_sell.get(&event.id) {
-                        let priced = price_disposal(event, trade, plan, &mut pools, &mut buy_costs)
-                            .map_err(|error| error.at_transaction(&event.ticker, event.date))?;
-                        disposals.push(priced);
-                    }
+                    let disposal = plans
+                        .next()
+                        .filter(|disposal| disposal.sell == event.id)
+                        .ok_or(CgtError::InconsistentMatchPlan)?;
+                    disposals.push(
+                        price_disposal(event, trade, disposal, &mut pools, &mut buy_costs)
+                            .map_err(|error| error.at_transaction(&event.ticker, event.date))?,
+                    );
                 }
                 EventKind::Dividend { .. } => {}
                 EventKind::Split { ratio } => {
@@ -213,6 +212,10 @@ pub(crate) fn value(stream: &EventStream, plan: &MatchPlan) -> Result<ValuedRepo
                 .map_err(|error| error.at_transaction(&event.ticker, event.date))?;
             }
         }
+    }
+
+    if plans.next().is_some() {
+        return Err(CgtError::InconsistentMatchPlan);
     }
 
     let mut holdings: Vec<Holding> = pools

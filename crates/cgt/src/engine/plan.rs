@@ -57,6 +57,7 @@ pub(crate) struct DisposalPlan {
     pub(crate) section_104: Option<Section104Leg>,
 }
 
+#[cfg(test)]
 impl DisposalPlan {
     /// Total matched quantity at the disposal's share scale.
     pub(crate) fn matched_quantity(&self) -> Result<Decimal, CgtError> {
@@ -74,11 +75,12 @@ impl DisposalPlan {
     }
 }
 
-/// Output of Phase 1: per-disposal legs plus per-buy B&B reservations.
+/// Chronological matches for valuation. Tests also inspect the reservation ledger.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MatchPlan {
     /// One entry per merged sell event with non-zero quantity, chronological.
     pub(crate) disposals: Vec<DisposalPlan>,
+    #[cfg(test)]
     /// Per merged buy event: total quantity (at the buy's share scale)
     /// reserved by B&B matches from earlier disposals.
     pub(crate) bnb_reservations: HashMap<EventId, Quantity>,
@@ -92,6 +94,7 @@ pub(crate) fn plan(stream: &EventStream) -> Result<MatchPlan, CgtError> {
     }
     Ok(MatchPlan {
         disposals: planner.disposals,
+        #[cfg(test)]
         bnb_reservations: planner.bnb_reservations,
     })
 }

@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use rust_decimal::Decimal;
 
 use super::normalize::{EventKind, EventStream};
-use super::plan::MatchPlan;
 use super::value::{LegRule, PricedDisposal, ValuedReport};
 use crate::config::Config;
 use crate::error::CgtError;
@@ -17,41 +16,35 @@ use crate::model::{TaxPeriod, Transaction};
 use crate::money::checked;
 use crate::report::{Disposal, Holding, MatchLeg, MatchRule, TaxReport, TaxYearSummary};
 
-/// Build the public report from the Phase 2 valuation, the match plan, the
-/// dividend events, and the config exemptions.
+/// Build the public report from the valuation, dividend events, and exemptions.
 ///
 /// `tax_year_start` filters to a single tax year when `Some`; when `None`,
 /// disposals and income group by their own tax year. The exemption lookup is
 /// fallible and propagates through `?`.
 pub(crate) fn build(
     stream: &EventStream,
-    valued: &ValuedReport,
-    plan: &MatchPlan,
+    valued: ValuedReport,
     tax_year_start: Option<i32>,
     config: &Config,
     transactions: Option<Vec<Transaction>>,
 ) -> Result<TaxReport, CgtError> {
-    // The plan and the valuation are both produced by walking the stream in
-    // order, so their disposal vectors align by index. The plan's
-    // `matched_quantity` is the merged sell quantity reported per disposal.
     let disposals: Vec<Disposal> = valued
         .disposals
-        .iter()
-        .zip(plan.disposals.iter())
-        .map(|(priced, planned)| map_disposal(priced, planned.matched_quantity()?))
+        .into_iter()
+        .map(map_disposal)
         .collect::<Result<_, CgtError>>()?;
 
     let dividends = aggregate_dividends(stream)?;
 
     let mut warnings = Vec::new();
     let tax_years = match tax_year_start {
-        Some(year) => build_single_year(year, &disposals, &dividends, config, &mut warnings)?,
+        Some(year) => build_single_year(year, disposals, &dividends, config, &mut warnings)?,
         None => build_all_years(disposals, &dividends, config, &mut warnings)?,
     };
 
     let holdings = valued
         .holdings
-        .iter()
+        .into_iter()
         .map(|holding| {
             check_unit_value(
                 holding.total_cost,
@@ -59,7 +52,7 @@ pub(crate) fn build(
                 format!("unit cost of the final {} holding", holding.ticker),
             )?;
             Ok(Holding {
-                ticker: holding.ticker.clone(),
+                ticker: holding.ticker,
                 quantity: holding.quantity,
                 total_cost: holding.total_cost,
             })
@@ -76,7 +69,8 @@ pub(crate) fn build(
 
 /// Preserve precise values in the public model. Disposal totals and displayed
 /// match legs apply the shared rounding policy after aggregation.
-fn map_disposal(priced: &PricedDisposal, quantity: Decimal) -> Result<Disposal, CgtError> {
+fn map_disposal(priced: PricedDisposal) -> Result<Disposal, CgtError> {
+    let quantity = priced.quantity.normalize();
     let context = format!("{} on {}", priced.ticker, priced.date);
     let mut gross_proceeds = Decimal::ZERO;
     let mut proceeds = Decimal::ZERO;
@@ -127,7 +121,7 @@ fn map_disposal(priced: &PricedDisposal, quantity: Decimal) -> Result<Disposal, 
     )?;
     let disposal = Disposal {
         date: priced.date,
-        ticker: priced.ticker.clone(),
+        ticker: priced.ticker,
         quantity,
         gross_proceeds,
         proceeds,
@@ -206,7 +200,7 @@ fn aggregate_dividends(stream: &EventStream) -> Result<BTreeMap<u16, DividendTot
 /// Filter all disposals into a single tax year `[Apr 6 .. Apr 5]`.
 fn build_single_year(
     year: i32,
-    disposals: &[Disposal],
+    disposals: Vec<Disposal>,
     dividends: &BTreeMap<u16, DividendTotals>,
     config: &Config,
     warnings: &mut Vec<String>,
@@ -217,9 +211,8 @@ fn build_single_year(
         return Err(CgtError::InvalidDateYear { year });
     };
     let in_year: Vec<Disposal> = disposals
-        .iter()
+        .into_iter()
         .filter(|disposal| disposal.date >= start && disposal.date <= end)
-        .cloned()
         .collect();
     let summary = summarize(period, in_year, dividends, config, warnings)?;
     Ok(vec![summary])
@@ -359,7 +352,7 @@ mod tests {
         let match_plan = plan(&stream).expect("test input plans");
         let valued = value(&stream, &match_plan).expect("test input values");
         let config = Config::embedded().expect("embedded config loads");
-        build(&stream, &valued, &match_plan, tax_year_start, &config, None).expect("report builds")
+        build(&stream, valued, tax_year_start, &config, None).expect("report builds")
     }
 
     #[test]
@@ -393,9 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn quantity_comes_from_the_merged_match_plan() {
-        // Same-day buy plus a pool match: the reported quantity is the full
-        // merged sell, sourced from the plan's matched quantity.
+    fn quantity_covers_both_same_day_and_pool_matches() {
         let report = report(
             "2023-01-01 BUY ABC 10 @ 10.00 GBP\n\
              2023-06-01 BUY ABC 5 @ 12.00 GBP\n\

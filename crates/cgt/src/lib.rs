@@ -47,8 +47,7 @@ pub fn calculate(
     let valued = engine::value::value(&stream, &plan)?;
     engine::report::build(
         &stream,
-        &valued,
-        &plan,
+        valued,
         tax_year_start,
         config,
         Some(transactions.to_vec()),

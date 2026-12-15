@@ -74,6 +74,9 @@ pub enum CgtError {
         unmatched: Decimal,
     },
 
+    #[error("Internal error: the matching plan does not correspond to the sale events")]
+    InconsistentMatchPlan,
+
     #[error("B&B reservation exceeds buy amount for {ticker} on {date}")]
     BnbReservationExceedsBuy { ticker: String, date: NaiveDate },
 
